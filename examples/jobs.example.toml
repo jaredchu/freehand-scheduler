@@ -1,0 +1,10 @@
+timezone = "UTC"
+catch_up_minutes = 30
+
+[[jobs]]
+id = "sample-status"
+at = "09:00"
+working_directory = "."
+prompt_file = "sample-status.md"
+timeout_seconds = 90
+enabled = false
