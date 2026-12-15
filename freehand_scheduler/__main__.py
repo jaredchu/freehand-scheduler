@@ -1,4 +1,4 @@
-"""Run file-configured Freehand reports through ACP."""
+"""Run file-configured Freehand jobs through ACP."""
 from __future__ import annotations
 
 import argparse
@@ -10,15 +10,18 @@ import plistlib
 import re
 import signal
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 from .acp import ACP, ACPError
 from .config import Config, Job, due_slot, read_config, require
+from .updates import UpdateFailure, open_workspace
 
 VERSION = "freehand 0.1.5"
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
@@ -52,24 +55,67 @@ def check_executable(config: Config) -> None:
             "Install Freehand or set freehand to the path of its CLI")
 
 
+def expand_job_path(config: Config, job: Job, path: Path, label: str) -> Path:
+    try:
+        return config.path.parent / path.expanduser()
+    except RuntimeError as exc:
+        raise ValueError(f"{job.id}: cannot resolve home directory for {label}") from exc
+
+
 def check_files(config: Config) -> None:
     check_executable(config)
     for job in config.jobs:
-        require(job.working_directory.is_dir(), f"{job.id}: working directory is unavailable")
-        require(job.prompt_file.is_file(), f"{job.id}: prompt file is unavailable")
+        working_directory = expand_job_path(config, job, job.working_directory, "working directory")
+        require(working_directory.is_dir(), f"{job.id}: working directory is unavailable")
+        prompt_file = expand_job_path(config, job, job.prompt_file, "prompt file")
+        require(prompt_file.is_file(), f"{job.id}: prompt file is unavailable")
+        if job.write_files:
+            with open_workspace(working_directory, job.write_files):
+                pass
 
 
-def freehand_environment(config: Config, guard: Path) -> dict[str, str]:
-    profile = Path(os.environ.get("FREEHAND_HOME") or Path.home() / ".freehand").expanduser().resolve()
+def freehand_profile() -> Path:
+    return Path(os.environ.get("FREEHAND_HOME") or Path.home() / ".freehand").expanduser().resolve()
+
+
+def runtime_path(config: Config) -> str:
+    inherited = (os.path.abspath(entry) for entry in os.get_exec_path() if entry)
+    directories = (*inherited, str(config.freehand.parent), str(Path(sys.executable).parent),
+                   *os.defpath.split(os.pathsep), "/usr/sbin", "/sbin")
+    return os.pathsep.join(dict.fromkeys(directories))
+
+
+def freehand_environment(config: Config, guard: Path, *, writing: bool) -> dict[str, str]:
+    profile = freehand_profile()
     settings = profile / "config.json"
     if settings.is_file():
-        hooks = json.loads(settings.read_text()).get("hooks") or {}
-        require(isinstance(hooks, dict) and not any(hooks.values()),
+        try:
+            profile_config = json.loads(settings.read_text(encoding="utf-8"))
+        except (ValueError, RecursionError):
+            raise ValueError("Freehand profile config contains invalid JSON") from None
+        require(isinstance(profile_config, dict), "Freehand profile config must be a JSON object")
+        hooks = profile_config.get("hooks")
+        require(hooks is None or (isinstance(hooks, dict) and not any(hooks.values())),
                 "Report jobs require a Freehand profile without lifecycle hooks")
+        require(not writing or not profile_config.get("mcp_servers"),
+                "Write-enabled jobs require a Freehand profile without configured MCP servers")
     env = {key: os.environ[key] for key in ("HOME", "USER", "LOGNAME", "TMPDIR") if key in os.environ}
     env["FREEHAND_HOME"] = str(profile)
-    env["PATH"] = os.pathsep.join((str(guard), str(config.freehand.parent), os.defpath, "/usr/sbin", "/sbin"))
+    env["PATH"] = os.pathsep.join((str(guard), runtime_path(config)))
     return env
+
+
+def read_prompt(config: Config, job: Job) -> str:
+    limit = 64 * 1024
+    prompt_file = expand_job_path(config, job, job.prompt_file, "prompt file")
+    fd = os.open(prompt_file, os.O_RDONLY | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as source:
+        require(stat.S_ISREG(os.fstat(source.fileno()).st_mode), f"{job.id}: prompt must be a regular file")
+        payload = source.read(limit + 1)
+    require(len(payload) <= limit, f"{job.id}: prompt exceeds 64 KiB")
+    prompt = payload.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n").strip()
+    require(bool(prompt), f"{job.id}: prompt is empty")
+    return prompt
 
 
 def run_job(config: Config, db: sqlite3.Connection, job: Job, slot: str, trigger: str) -> bool:
@@ -84,53 +130,98 @@ def run_job(config: Config, db: sqlite3.Connection, job: Job, slot: str, trigger
 
     status, report, error = "failed", None, None
     client = None
+    deferred = False
+    stop_handlers = {}
+
+    def defer_stop(signum, frame):
+        nonlocal deferred
+        deferred = True
+
     try:
-        require(job.working_directory.is_dir(), f"{job.id}: working directory is unavailable")
-        require(job.prompt_file.stat().st_size <= 65536, f"{job.id}: prompt exceeds 64 KiB")
-        prompt = job.prompt_file.read_text().strip()
-        require(bool(prompt), f"{job.id}: prompt is empty")
-        with tempfile.TemporaryDirectory(prefix="shell-guard-", dir=config.state_directory) as guard_dir:
+        working_directory = expand_job_path(config, job, job.working_directory, "working directory")
+        require(working_directory.is_dir(), f"{job.id}: working directory is unavailable")
+        prompt = read_prompt(config, job)
+        with contextlib.ExitStack() as stack:
+            workspace = stack.enter_context(open_workspace(working_directory, job.write_files)) if job.write_files else None
+            if workspace:
+                prompt = workspace.prompt(prompt)
+            guard_dir = stack.enter_context(tempfile.TemporaryDirectory(prefix="shell-guard-", dir=config.state_directory))
             guard = Path(guard_dir)
             bash = guard / "bash"
             bash.write_text("#!/bin/sh\nprintf '%s\\n' 'Bash is disabled for scheduled reports.' >&2\nexit 126\n")
             bash.chmod(0o700)
-            env = freehand_environment(config, guard)
-            version = subprocess.run([config.freehand, "--version"], env=env, cwd=job.working_directory,
+            env = freehand_environment(config, guard, writing=workspace is not None)
+            version = subprocess.run([config.freehand, "--version"], env=env, cwd=working_directory,
                                      capture_output=True, text=True, check=True, timeout=10)
             require(version.stdout.strip() == VERSION, f"Report command guard requires {VERSION}")
             with (config.state_directory / "acp.stderr.log").open("ab") as diagnostics:
-                child = subprocess.Popen([config.freehand, "acp"], cwd=job.working_directory, env=env,
+                child = subprocess.Popen([config.freehand, "acp"], cwd=working_directory, env=env,
                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=diagnostics,
-                                         text=True, encoding="utf-8", start_new_session=True)
+                                         start_new_session=True)
                 client = ACP(child, time.monotonic() + job.timeout_seconds)
+                completed = False
                 try:
                     hello = client.request("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
                     require(hello.get("protocolVersion") == 1, "Freehand did not negotiate ACP v1")
-                    created = client.request("session/new", {"cwd": str(job.working_directory), "mcpServers": []})
-                    client.session_id = created["sessionId"]
+                    created = client.request("session/new", {"cwd": str(working_directory), "mcpServers": []})
+                    session_id = created.get("sessionId")
+                    require(isinstance(session_id, str) and bool(session_id), "Freehand returned an invalid session ID")
+                    client.session_id = session_id
                     db.execute("UPDATE runs SET session_id=? WHERE job_id=? AND slot=? AND trigger=?",
                                (client.session_id, *key))
                     db.commit()
                     result = client.request("session/prompt", {
                         "sessionId": client.session_id, "prompt": [{"type": "text", "text": prompt}]
                     })
-                    require(not client.tool_calls, "The report attempted a tool call")
                     require(result.get("stopReason") == "end_turn", f"ACP stopped with {result.get('stopReason')}")
-                    report = "".join(client.answer).strip()
-                    require(bool(report), "Freehand completed without a report")
-                    status = "succeeded"
+                    answer = "".join(client.answer).strip()
+                    require(bool(answer), "Freehand completed without a report")
+                    completed = True
                 finally:
-                    client.close(cancel=status != "succeeded")
+                    client.close(cancel=not completed)
+            if workspace:
+                # Keep stop signals from splitting file operations and their ledger record.
+                if threading.current_thread() is threading.main_thread():
+                    for sig in (signal.SIGINT, signal.SIGTERM):
+                        stop_handlers[sig] = signal.signal(sig, defer_stop)
+                try:
+                    report = workspace.apply(answer)
+                except (OSError, ValueError) as exc:
+                    # Record the failed outcome before ExitStack runs cleanup.
+                    error = str(exc).encode("utf-8", errors="backslashreplace").decode("utf-8")
+                    if isinstance(exc, UpdateFailure):
+                        report = exc.report
+                        if isinstance(exc.__cause__, KeyboardInterrupt):
+                            status, deferred = "interrupted", True
+                except KeyboardInterrupt:
+                    status, error, deferred = "interrupted", "Scheduler received a stop signal", True
+                else:
+                    status = "succeeded"
+            else:
+                status, report = "succeeded", answer
     except KeyboardInterrupt:
-        status, error = "interrupted", "Scheduler received a stop signal"
+        if job.write_files and (report is not None or error is not None):
+            report = "\n\n".join(filter(None, (report, "Cleanup interrupted by a stop signal.")))
+        else:
+            status, error = "interrupted", "Scheduler received a stop signal"
         raise
     except (OSError, ValueError, TypeError, KeyError, ACPError, subprocess.SubprocessError) as exc:
-        error = str(exc)
+        message = str(exc).encode("utf-8", errors="backslashreplace").decode("utf-8")
+        if job.write_files and (report is not None or error is not None):
+            report = "\n\n".join(filter(None, (report, f"Cleanup warning: {message}")))
+        else:
+            status, error = "failed", message
     finally:
-        db.execute("UPDATE runs SET finished_at=?, status=?, tool_calls=?, report=?, error=? "
-                   "WHERE job_id=? AND slot=? AND trigger=?",
-                   (timestamp(), status, client.tool_calls if client else 0, report, error, *key))
-        db.commit()
+        try:
+            db.execute("UPDATE runs SET finished_at=?, status=?, tool_calls=?, report=?, error=? "
+                       "WHERE job_id=? AND slot=? AND trigger=?",
+                       (timestamp(), status, client.tool_calls if client else 0, report, error, *key))
+            db.commit()
+        finally:
+            for sig, handler in stop_handlers.items():
+                signal.signal(sig, handler)
+    if deferred:
+        raise KeyboardInterrupt
     print(f"{job.id}: {status}" + (f" ({error_text(error)})" if error else ""), file=sys.stderr)
     return status == "succeeded"
 
@@ -196,7 +287,8 @@ def launch_agent(config: Config) -> dict:
         "Label": "io.freehand-scheduler.user",
         "ProgramArguments": [sys.executable, "-B", "-m", "freehand_scheduler", "--config", str(config.path), "launchd-tick"],
         "EnvironmentVariables": {
-            "PATH": os.pathsep.join((str(config.freehand.parent), os.defpath, "/usr/sbin", "/sbin")),
+            "PATH": runtime_path(config),
+            "FREEHAND_HOME": str(freehand_profile()),
             "PYTHONPATH": str(Path(__file__).resolve().parent.parent),
         },
         "StartInterval": 60,
