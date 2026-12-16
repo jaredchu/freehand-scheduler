@@ -1,74 +1,84 @@
 # Freehand Scheduler context
 
-Freehand Scheduler runs file-configured reporting jobs on macOS. It sends
-prompts to Freehand over the Agent Client Protocol (ACP) and records the
-result and session ID in SQLite. The resulting chats open in Freehand Web
-or Desktop. [Setup, configuration, and operation](../README.md)
+Standalone macOS companion for Freehand 0.1.5. Python 3.11+, no runtime
+package dependencies. [README](../README.md) owns configuration, operator
+procedures, limits and examples. Use synthetic data in this repository; keep
+real integrations, prompts, credentials, run history and receipts private.
 
 ## Current state
 
-- Version 0.1.0 packages the standalone CLI and documentation. The included
-  sample uses fictional data and starts disabled for scheduled runs.
-  [GitHub releases](https://github.com/jaredchu/freehand-scheduler/releases)
-- On December 15, 2026, a synthetic job ran through the installed wheel using the
-  generated LaunchAgent command and environment. Freehand completed the report
-  with zero tool calls, saved the chat, and skipped a second tick for that
-  occurrence. This check invoked the command directly.
-- The generated LaunchAgent captures the resolved Freehand profile and search
-  path. A December 15, 2026 check ran its command directly with the installed
-  Freehand 0.1.5 binary and a local simulated provider. A synthetic report
-  succeeded, a second job failed when the provider requested Bash, and the
-  command's test file was absent. Both sessions were saved in the custom test
-  profile.
-- On December 15, 2026, macOS launchd triggered the sample once from the
-  installed wheel in an existing GUI session. The rehearsal used a temporary
-  Freehand profile and a simulated provider, then removed the test agents.
-- After a fresh macOS login on December 15, 2026, the installed LaunchAgent
-  triggered the sample once using the default Freehand profile. The 11:02 ICT
-  report completed with zero tool calls. Freehand saved the chat, and the test
-  cleanup disabled the sample and removed both temporary agents.
-- A December 15, 2026 timer-driven sample used Freehand's ChatGPT sign-in to
-  update the fictional project's context, working notes, and weekly review. The
-  run finished at 11:41 ICT with zero tool calls. The control document stayed
-  unchanged, and the temporary LaunchAgent was removed.
-- A second timer-driven run verified the atomic exchange changes on December
-  15, 2026. It updated the same three fictional documents, completed with zero
-  tool calls, and left the unlisted control document unchanged.
-- The offline suite covers calendar timing, duplicate dispatch, timeouts, and
-  child cleanup. It verifies job isolation, cancellation on tool attempts, and
-  the write allowlist. Race regressions exercise saves at file exchange and
-  rollback, permission changes before rollback, and ledger reporting when
-  rollback and cleanup both fail. [Tests](../tests/test_scheduler.py)
+The 0.4.3 source candidate builds on 0.4.2; a version in source does not
+imply [publication](https://github.com/jaredchu/freehand-scheduler/releases),
+installation or activation. `check` and execution now share document input
+preparation. [LaunchAgent generation](../README.md#schedule-jobs) accepts an
+optional namespaced label without changing the default plist or TOML.
+Existing configs need no migration. Verify registration ownership separately.
 
 ## Decisions and constraints
 
-- Keep the scheduler independent of the Freehand GUI. ACP creates the chat,
-  the user controls configuration in TOML, and launchd can trigger ticks.
-- The current implementation targets Python 3.11+ and Freehand 0.1.5. Reports
-  are the default. Maintenance jobs can opt in to updates of listed Markdown
-  files, including project context, working notes, and weekly reviews.
-  [Write-enabled jobs](../README.md#write-enabled-jobs)
-- Scheduled jobs refuse lifecycle hooks and request ACP cancellation on tool
-  attempts. Write-enabled jobs also refuse profiles with configured MCP servers.
-  [Execution boundary](../README.md#execution-boundary)
-- Keep private project integrations, prompts, credentials, reports, and run
-  history in the operator's workspace. Use synthetic data in shared examples
-  and tests.
+- Keep scheduling independent of the GUI. A user LaunchAgent polls; SQLite
+  claims a slot before dispatch. Each invocation uses a fresh ACP session.
+  Failed or interrupted slots are not auto-retried. Keep state paths stable.
+- Choose the [least capable mode](../README.md#freehand-scheduler). Reports
+  refuse tools. [Agents](../README.md#document-agents) and [workspaces](../README.md#workspace-actions)
+  expose a snapshot reader, never a model-selected command. Pinned helpers
+  and ordered adapters are user-level programs. Keep authorization distinct
+  from skill selection. Do not move private workflow logic into the scheduler.
+- [Native jobs](../README.md#native-jobs) require a trusted canonical project,
+  pinned prompt, explicit model and effort. Since 0.4.1 a disabled draft can
+  explicitly withhold command permission. Running requires both permission
+  and activation. [0.4.2 run metadata](../README.md#native-run-context) is not
+  a grant, sandbox, evidence of effects or worker supervisor. Native and
+  workspace jobs are scheduled-only. `run` is live for disabled report/agent jobs.
+- All modes reject lifecycle hooks and ACP permission requests. Agent,
+  workspace, native and write-enabled jobs reject configured MCP servers.
+  Reverify the command guard and reader on any Freehand version change.
+- [Bounded updates](../README.md#write-enabled-jobs) and [journal maintenance](../README.md#review-journal-maintenance)
+  are separate opt-ins. Preserve recovery markers and conflicting versions;
+  reconcile interruptions manually. A matching cursor and complete review
+  gate advances; only a human clears pending attachments. Keep exact standalone
+  markers outside top-level fences. Weekly reviews are create-only.
 
 ## Release checks
 
-- Repeat the real-binary tool-refusal check when changing the supported
-  Freehand version.
+Run the [offline tests](../README.md#tests), build both distributions from a
+clean copy (include the new modules and tests), check the wheel and sample,
+and compare the default generated plist. Before publishing, review the reader
+boundary independently and repeat real-binary agent checks under launchd.
+Do not reuse an existing registration. A synthetic CLI test is not a timer test.
 
-## Deferred verification
+For the opt-in native rehearsal, review the executable fixture in a trusted
+matching Freehand checkout first. This uses actual user-level shell commands
+with a temporary fictional project, real Freehand on PATH and a loopback provider.
 
-- The custom-profile sample ran once via launchd in an existing GUI session
-  against a local simulated provider. Its fresh-login run is deferred, and the
-  staged test agents were removed. [Scheduling instructions](../README.md#schedule-jobs)
+```sh
+FREEHAND_TEST_FAKES=/path/to/FreeHand/tests/fakes.py python3 -B -m unittest discover -s tests -p test_native.py -v
+```
+
+## Verification history
+
+- December 15, 2026: 0.1.0 sample, generated command, duplicate suppression
+  and command refusal tested. The default profile ran after login. The custom
+  profile ran in an existing GUI session with a simulated provider; fresh-login
+  coverage remains deferred. Temporary agents were removed. Two timer tests
+  updated three fictional Markdown files and left an unlisted control intact,
+  including a repeat after atomic exchange changes.
+- December 15–16: real CLI with simulated responses exercised agent excerpts,
+  skill and multipart evidence reads, bounded updates, memory and command
+  refusal. A two-day fictional maintenance run covered inserts, pending edits,
+  weekly creation and a no-change day. These do not verify production writes.
+- December 16: native rehearsal verified model and High effort on the wire,
+  skill use, file contents, duplicate suppression and a fresh next-day session.
+  No live worker authorization, publication or native LaunchAgent was tested.
 
 ## Source map
 
 - [Configuration and calendar rules](../freehand_scheduler/config.py)
+- [Pinned evidence collection](../freehand_scheduler/evidence.py) and [packet tests](../tests/test_evidence.py)
+- [Workspace actions](../freehand_scheduler/workspace.py) and [tests](../tests/test_workspace.py)
+- [Agent inputs, trust and memory](../freehand_scheduler/agent.py)
+- [Snapshot reader](../freehand_scheduler/reader.py) and [offline tests](../tests/test_agent.py)
 - [ACP transport and process cleanup](../freehand_scheduler/acp.py)
 - [Write proposal validation and file updates](../freehand_scheduler/updates.py)
-- [Execution, run history, and LaunchAgent generation](../freehand_scheduler/__main__.py)
+- [Review journal maintenance](../freehand_scheduler/maintenance.py) and [tests](../tests/test_maintenance.py)
+- [Execution, history and LaunchAgents](../freehand_scheduler/__main__.py), [scheduler tests](../tests/test_scheduler.py) and [native tests](../tests/test_native.py)

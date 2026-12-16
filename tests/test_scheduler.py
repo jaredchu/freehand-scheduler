@@ -158,10 +158,34 @@ enabled = true
         cfg = read_config(self.config)
         self.assertEqual(cfg.jobs[0].prompt_file, self.root / "prompt.md")
         agent = plistlib.loads(plistlib.dumps(launch_agent(cfg)))
+        self.assertEqual(agent["Label"], "io.freehand-scheduler.user")
         self.assertIn(str(self.config), agent["ProgramArguments"])
         self.assertEqual(agent["StartInterval"], 60)
         self.assertNotIn("StandardErrorPath", agent)
         self.assertNotIn("WorkingDirectory", agent)
+
+    def test_launch_agent_label_only_changes_plist_identity(self):
+        cfg = read_config(self.config)
+        label = "io.freehand-scheduler.daily-2"
+        cmd = [sys.executable, "-B", "-m", "freehand_scheduler", "--config", str(self.config), "launch-agent"]
+        default = subprocess.run(cmd, capture_output=True, check=True, timeout=10)
+        custom = subprocess.run([*cmd, "--label", label], capture_output=True, check=True, timeout=10)
+        self.assertEqual(plistlib.loads(custom.stdout), {**plistlib.loads(default.stdout), "Label": label})
+        invalid = subprocess.run([*cmd, "--label", "other.user"], capture_output=True, timeout=10)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertEqual(invalid.stdout, b"")
+        self.assertIn(b"label", invalid.stderr)
+        self.assertFalse(cfg.state_directory.exists())
+
+    def test_launch_agent_label_is_a_single_namespaced_job_id(self):
+        cfg = read_config(self.config)
+        prefix = "io.freehand-scheduler."
+        longest = prefix + "a" * 64
+        self.assertEqual(launch_agent(cfg, label=longest)["Label"], longest)
+        for label in ("", "other.user", prefix, longest + "a", prefix + "-active", prefix + "X",
+                      prefix + "a.b", prefix + "a/b", prefix + "a b", prefix + "a\n"):
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError, "label"):
+                launch_agent(cfg, label=label)
 
     def test_launch_agent_retains_interactive_cli_discovery(self):
         self.config.write_text(self.config.read_text().replace('freehand = "fixture-agent"\n', ""))
@@ -233,7 +257,7 @@ enabled = true
             read_config(self.config)
 
     def results(self, cfg):
-        with sqlite3.connect(cfg.state_directory / "runs.sqlite3") as db:
+        with contextlib.closing(sqlite3.connect(cfg.state_directory / "runs.sqlite3")) as db:
             return db.execute("SELECT trigger,status,tool_calls,session_id,report FROM runs ORDER BY started_at").fetchall()
 
     def test_report_and_duplicate_tick(self):
@@ -546,7 +570,7 @@ enabled = true
         self.assertEqual(target.read_text(), "# Original\nFixture update.\n")
 
     def last_error(self, cfg):
-        with sqlite3.connect(cfg.state_directory / "runs.sqlite3") as db:
+        with contextlib.closing(sqlite3.connect(cfg.state_directory / "runs.sqlite3")) as db:
             return db.execute("SELECT error FROM runs ORDER BY started_at DESC LIMIT 1").fetchone()[0]
 
     def test_tool_notifications_cancel_without_permission_requests(self):
@@ -618,7 +642,7 @@ enabled = true
             with self.subTest(mode=mode), mock.patch.dict("os.environ", {"FREEHAND_HOME": str(self.profile)}):
                 (self.root / "prompt.md").write_text(mode)
                 self.assertEqual(execute(cfg, "sample", now=self.monday + timedelta(minutes=minutes)), 1)
-                with sqlite3.connect(cfg.state_directory / "runs.sqlite3") as db:
+                with contextlib.closing(sqlite3.connect(cfg.state_directory / "runs.sqlite3")) as db:
                     status, recorded = db.execute("SELECT status,error FROM runs ORDER BY started_at DESC").fetchone()
                 self.assertEqual(status, "failed")
                 self.assertIn(error, recorded)
@@ -628,7 +652,7 @@ enabled = true
         cfg = read_config(self.config)
         with mock.patch.dict("os.environ", {"FREEHAND_HOME": str(self.profile)}):
             self.assertEqual(execute(cfg, "sample", now=self.monday), 1)
-        with sqlite3.connect(cfg.state_directory / "runs.sqlite3") as db:
+        with contextlib.closing(sqlite3.connect(cfg.state_directory / "runs.sqlite3")) as db:
             self.assertEqual(db.execute("SELECT status,error FROM runs").fetchone(),
                              ("failed", "Freehand profile config must be a JSON object"))
 
@@ -685,7 +709,7 @@ enabled = true
             check_files(cfg)
         with mock.patch.dict("os.environ", {"FREEHAND_HOME": str(self.profile)}):
             self.assertEqual(execute(cfg, now=self.monday), 1)
-        with sqlite3.connect(cfg.state_directory / "runs.sqlite3") as db:
+        with contextlib.closing(sqlite3.connect(cfg.state_directory / "runs.sqlite3")) as db:
             rows = db.execute("SELECT job_id,status,error,finished_at FROM runs ORDER BY started_at").fetchall()
         self.assertEqual([row[:3] for row in rows], [
             ("sample", "failed", "sample: cannot resolve home directory for prompt file"),
@@ -714,7 +738,7 @@ enabled = true
             ("scheduled", "failed", 0, "fixture-session", None),
             ("scheduled", "succeeded", 0, "fixture-session", "Sample complete"),
         ])
-        with sqlite3.connect(cfg.state_directory / "runs.sqlite3") as db:
+        with contextlib.closing(sqlite3.connect(cfg.state_directory / "runs.sqlite3")) as db:
             error, finished_at = db.execute("SELECT error,finished_at FROM runs WHERE job_id='sample'").fetchone()
         self.assertIn(r"\ud800", error)
         self.assertIsNotNone(finished_at)

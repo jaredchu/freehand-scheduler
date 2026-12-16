@@ -21,7 +21,10 @@ class ACPError(RuntimeError):
 
 
 class ACP:
-    def __init__(self, process: subprocess.Popen[bytes], deadline: float):
+    def __init__(self, process: subprocess.Popen[bytes], deadline: float, *, agent: bool = False, native: bool = False):
+        self.agent = agent or native
+        self.native = native
+        self.active_tool: str | None = None
         self.process = process
         self.deadline = deadline
         self.inbox: queue.Queue[bytes | None] = queue.Queue(maxsize=32)
@@ -93,11 +96,35 @@ class ACP:
         if not isinstance(update, dict):
             raise ACPError("Freehand ACP sent an invalid session update")
         kind = update.get("sessionUpdate")
-        if kind in ("tool_call", "tool_call_update"):
+        if not self.agent and kind in ("tool_call", "tool_call_update"):
             self.tool_calls += 1
             raise ACPError("The report attempted a tool call")
         if has_id:
             raise ACPError("Freehand ACP sent a session update with a request ID")
+        if self.agent:
+            if not self.session_id or params.get("sessionId") != self.session_id:
+                raise ACPError("Unexpected Freehand agent session")
+            if kind in ("tool_call", "tool_call_update"):
+                tool_id, status = update.get("toolCallId"), update.get("status")
+                if not isinstance(tool_id, str) or not tool_id:
+                    raise ACPError("Missing Freehand tool identity")
+                if kind == "tool_call":
+                    if self.active_tool or update.get("kind") != "execute" or status != "in_progress":
+                        raise ACPError("Unexpected Freehand tool start")
+                    self.active_tool = tool_id
+                    self.tool_calls += 1
+                    # Progress before a tool is not part of the final report or JSON proposal.
+                    self.answer.clear()
+                elif self.active_tool != tool_id:
+                    raise ACPError("Unexpected Freehand tool identity")
+                elif status == "completed" or (self.native and status == "failed"):
+                    if self.native:
+                        # Only text after the last tool is a final reply, even on recovery.
+                        self.answer.clear()
+                    self.active_tool = None
+                elif status != "in_progress":
+                    raise ACPError("Freehand tool failed or returned an invalid update")
+                return
         if kind == "agent_message_chunk":
             content = update.get("content")
             if not isinstance(content, dict) or not isinstance(content.get("type"), str):
@@ -122,14 +149,14 @@ class ACP:
         peer_id = message.get("id")
         valid_id = "id" in message and type(peer_id) in (int, str, float, type(None))
         if method == "session/request_permission":
-            if not cancelling:
+            if not cancelling and not self.agent:
                 self.tool_calls += 1
             if valid_id:
                 self.send({"id": peer_id, "result": {"outcome": {"outcome": "cancelled"}}}, deadline)
             if not cancelling:
                 if not valid_id:
                     raise ACPError("Freehand ACP sent a permission request without a valid ID")
-                raise ACPError("The report requested tool permission")
+                raise ACPError("The agent requested tool permission" if self.agent else "The report requested tool permission")
             return
         if "id" not in message:
             return

@@ -8,7 +8,7 @@ import json
 import os
 import secrets
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 
@@ -35,7 +35,7 @@ class Snapshot:
     mode: int
 
 
-def snapshot(directory: int, name: str) -> Snapshot | None:
+def snapshot(directory: int, name: str, *, limit: int = MAX_DOCUMENT, label: str = "Write target") -> Snapshot | None:
     try:
         fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)
     except FileNotFoundError:
@@ -43,20 +43,20 @@ def snapshot(directory: int, name: str) -> Snapshot | None:
     with os.fdopen(fd, "rb") as source:
         before = os.fstat(source.fileno())
         require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1,
-                f"Write target must be a regular file without hard links: {name}")
-        content = source.read(MAX_DOCUMENT + 1)
-        require(len(content) <= MAX_DOCUMENT, f"Write target exceeds 64 KiB: {name}")
-        require(metadata(before) == metadata(os.fstat(source.fileno())), f"Write target changed while reading: {name}")
+                f"{label} must be a regular file without hard links: {name}")
+        content = source.read(limit + 1)
+        require(len(content) <= limit, f"{label} exceeds {limit // 1024} KiB: {name}")
+        require(metadata(before) == metadata(os.fstat(source.fileno())), f"{label} changed while reading: {name}")
     return Snapshot(content, metadata(before), stat.S_IMODE(before.st_mode) & 0o777)
 
 
-def displaced_snapshot(directory: int, name: str) -> Snapshot | None:
+def displaced_snapshot(directory: int, name: str, limit: int = MAX_DOCUMENT) -> Snapshot | None:
     try:
         info = os.stat(name, dir_fd=directory, follow_symlinks=False)
     except FileNotFoundError:
         return None
-    if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= MAX_DOCUMENT:
-        return snapshot(directory, name)
+    if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= limit:
+        return snapshot(directory, name, limit=limit)
     # A late replacement could be a link, a directory, or another ineligible
     # entry. Track its identity for restoration without opening it.
     return Snapshot(b"", metadata(info), stat.S_IMODE(info.st_mode) & 0o777)
@@ -105,6 +105,8 @@ class Document:
     directory: int
     name: str
     before: Snapshot | None
+    # Only the separate maintenance journal raises this for bounded insertions into large documents.
+    limit: int = MAX_DOCUMENT
 
 
 def unique_keys(pairs: list[tuple[str, object]]) -> dict:
@@ -169,34 +171,36 @@ class Replacement:
                 os.fsync(target.fileno())
         except BaseException:
             with contextlib.suppress(OSError, ValueError):
-                self.removable = snapshot(directory, self.staged)
+                self.removable = snapshot(directory, self.staged, limit=self.document.limit)
             raise
-        self.removable = snapshot(directory, self.staged)
+        self.removable = snapshot(directory, self.staged, limit=self.document.limit)
 
     def install(self) -> None:
         directory, name, before = self.document.directory, self.document.name, self.document.before
+        limit = self.document.limit
         rename_entry(directory, self.staged, name, RENAME_EXCL if before is None else RENAME_SWAP)
         self.moved = True
         expected, self.removable = self.removable, None
-        current = snapshot(directory, name)
+        current = snapshot(directory, name, limit=limit)
         require(same_after_rename(current, expected), f"Write target changed during installation: {self.path}")
         self.installed = current
-        self.saved = displaced_snapshot(directory, self.staged)
+        self.saved = displaced_snapshot(directory, self.staged, limit)
         require(same_after_rename(self.saved, before), f"Write target changed during replacement: {self.path}")
 
     def restore(self) -> None:
         if not self.moved:
             return
         directory, name, before = self.document.directory, self.document.name, self.document.before
-        require(self.installed is not None and snapshot(directory, name) == self.installed,
+        limit = self.document.limit
+        require(self.installed is not None and snapshot(directory, name, limit=limit) == self.installed,
                 f"Write target changed before rollback: {self.path}")
-        require(displaced_snapshot(directory, self.staged) == self.saved,
+        require(displaced_snapshot(directory, self.staged, limit) == self.saved,
                 f"Saved version changed before rollback: {self.path}")
         if before is None:
             rename_entry(directory, name, self.staged, RENAME_EXCL)
         else:
             rename_entry(directory, self.staged, name, RENAME_SWAP)
-        displaced = displaced_snapshot(directory, self.staged)
+        displaced = displaced_snapshot(directory, self.staged, limit)
         if same_after_rename(displaced, self.installed):
             self.moved = False
             self.removable = displaced
@@ -204,7 +208,7 @@ class Replacement:
 
         # An editor won the race after the check. Restore its version if the
         # destination still holds what we put there, and keep any staged copy.
-        if same_after_rename(displaced_snapshot(directory, name), self.saved):
+        if same_after_rename(displaced_snapshot(directory, name, limit), self.saved):
             rename_entry(directory, self.staged, name, RENAME_EXCL if before is None else RENAME_SWAP)
         raise ValueError(f"Write target changed during rollback: {self.path}")
 
@@ -220,7 +224,7 @@ class Replacement:
                 # Never discard the saved version when rollback could not finish.
                 os.stat(self.staged, dir_fd=directory, follow_symlinks=False)
                 return f"Retained recovery file {self.recovery_path()}"
-            current = snapshot(directory, self.staged)
+            current = snapshot(directory, self.staged, limit=self.document.limit)
             if current is None:
                 return None
             expected = self.saved if committed else self.removable
@@ -243,13 +247,15 @@ class Workspace:
     root: int
     documents: dict[str, Document]
 
-    def prompt(self, instruction: str) -> str:
+    def prompt(self, instruction: str, *, agent: bool = False) -> str:
         files = {path: None if doc.before is None else doc.before.content.decode("utf-8")
                  for path, doc in self.documents.items()}
         return (
             "This scheduled maintenance job accepts only a JSON object with two keys: "
             '"summary" (a short string) and "files" (an object of exact path keys and complete replacement text). '
-            "Do not call tools. Use only the provided task and Markdown content. Preserve unrelated text. "
+            + ("Use only the scheduled document reader for tools. " if agent else
+               "Do not call tools. Use only the provided task and Markdown content. ")
+            + "Preserve unrelated text. "
             "Include only paths that need changes. A null value in the input identifies a file you may create. "
             "Use an empty files object when no updates are needed.\n\n"
             + json.dumps({"task": instruction, "files": files}, ensure_ascii=False)
@@ -261,25 +267,44 @@ class Workspace:
         try:
             require(os.path.samestat(os.fstat(parent), os.fstat(document.directory)),
                     f"Write target directory changed during the run: {path}")
-            require(snapshot(parent, document.name) == document.before, f"Write target changed during the run: {path}")
+            require(snapshot(parent, document.name, limit=document.limit) == document.before,
+                    f"Write target changed during the run: {path}")
         finally:
             os.close(parent)
 
     def apply(self, answer: str) -> str:
         summary, changes = decode_proposal(answer, self.documents)
+        return self.commit(summary, changes)
+
+    def commit(self, summary: str, changes: dict[str, bytes], *, journal: bool = False) -> str:
+        """Install validated complete contents in dict order, rolling back in reverse on failure."""
         if not changes:
             return f"{summary}\n\nNo files changed."
         for path, doc in self.documents.items():
             self.unchanged(path, doc)
         replacements = []
+        expected = self.documents.copy()
+
+        def revalidate():
+            for target, doc in expected.items():
+                self.unchanged(target, doc)
+
         try:
             for path, content in changes.items():
                 change = Replacement(path, self.documents[path], ".freehand-update-" + secrets.token_hex(12))
                 replacements.append(change)
                 change.stage(content)
             for change in replacements:
-                self.unchanged(change.path, change.document)
+                # In a journal the last write is the cursor. Never advance it on
+                # top of a replaced notes file or an intervening human edit.
+                if journal:
+                    revalidate()
+                else:
+                    self.unchanged(change.path, change.document)
                 change.install()
+                expected[change.path] = replace(change.document, before=change.installed)
+            if journal:
+                revalidate()
         except BaseException as error:
             notes = []
             for change in reversed(replacements):
@@ -287,6 +312,11 @@ class Workspace:
                     change.restore()
                 except (OSError, ValueError) as failure:
                     notes.append(f"Could not confirm restoration of {change.path}: {failure}")
+                    if journal:
+                        # A possibly advanced cursor must never lose its supporting
+                        # notes. Keep installed predecessors and their recovery files.
+                        notes.append("Earlier journal writes retained for manual reconciliation.")
+                        break
             notes.extend(cleanup_notes(replacements, committed=False))
             if notes:
                 raise UpdateFailure(error, "File update recovery:\n" + "\n".join(f"- {note}" for note in notes)) from error
