@@ -1,1 +1,1 @@
-"""Local report scheduling for Freehand."""
+"""Local report and document-agent scheduling for Freehand."""
