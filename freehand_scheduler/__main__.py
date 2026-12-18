@@ -20,7 +20,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import agent, evidence, maintenance, workspace as actions
+from . import agent, evidence, local_script, maintenance, workspace as actions
 from .acp import ACP, ACPError
 from .config import JOB_ID, Config, Job, due_slot, read_config, require
 from .updates import UpdateFailure, open_workspace
@@ -165,6 +165,11 @@ def run_job(config: Config, db: sqlite3.Connection, job: Job, slot: str, trigger
     if native:
         require(job.allow_user_commands is True, "Native commands are not authorized")
         require(trigger == "scheduled" and job.enabled, "Native jobs are enabled scheduled-only jobs")
+    worker = any(action.scheduled_worker for action in job.actions)
+    if worker:
+        # Direct guard: the session handoff exists only for an enabled scheduled tick.
+        require(job.mode == "workspace" and trigger == "scheduled" and job.enabled,
+                "Worker handoff jobs are enabled scheduled-only jobs")
     key = (job.id, slot, trigger)
     changed = db.execute(
         "INSERT INTO runs(job_id,slot,trigger,started_at,status) VALUES (?, ?, ?, ?, 'running') "
@@ -252,7 +257,11 @@ def run_job(config: Config, db: sqlite3.Connection, job: Job, slot: str, trigger
                     db.execute("UPDATE runs SET session_id=? WHERE job_id=? AND slot=? AND trigger=?",
                                (client.session_id, *key))
                     db.commit()
-                    if is_agent or native:
+                    handoff = None
+                    if worker:
+                        # Do not open the worker config through the ordinary blocking reader first.
+                        handoff = agent.worker_session(profile, session_id, working_directory, job)
+                    elif is_agent or native:
                         agent.verify_session(profile, session_id, working_directory, job)
                     if is_agent:
                         if job.evidence:
@@ -267,7 +276,19 @@ def run_job(config: Config, db: sqlite3.Connection, job: Job, slot: str, trigger
                                 maintenance.check_state(journal, job.maintenance, review, docs)
                             docs.update(evidence.parts(packet))
                         if job.actions:
-                            docs.update(actions.invoke(config, job, working_directory, frozen, slot, client.deadline))
+                            recheck = None
+                            if worker:
+                                # Never hand an earlier run's session to the coordinator.
+                                reused = db.execute(
+                                    "SELECT 1 FROM runs WHERE session_id=? AND NOT (job_id=? AND slot=? AND trigger=?)",
+                                    (session_id, *key)).fetchone()
+                                require(reused is None, "Freehand reused a session from a previous run")
+
+                                # Bound to the original trusted inputs; invoke repeats it just before the coordinator.
+                                def recheck(profile=profile, session_id=session_id, cwd=working_directory, job=job):
+                                    return agent.worker_session(profile, session_id, cwd, job)
+                            docs.update(actions.invoke(config, job, working_directory, frozen, slot, client.deadline,
+                                                       session=handoff, verify=recheck))
                         prompt = agent.agent_prompt(guard, prompt, docs, previous)
                         if journal:
                             prompt = maintenance.instructions(prompt, job.maintenance, review)
@@ -425,20 +446,36 @@ def main(argv: list[str] | None = None) -> int:
     os.umask(0o077)
     signal.signal(signal.SIGTERM, handle_stop)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=Path("jobs.toml"))
+    parser.add_argument("--config", type=Path, default=None,
+                        help="scheduler job file (default: jobs.toml); not used by registry or script commands")
     cmds = parser.add_subparsers(dest="action", required=True)
-    cmds.add_parser("check")
-    cmds.add_parser("tick")
-    cmds.add_parser("launchd-tick")
-    cmds.add_parser("run").add_argument("job_id")
-    status = cmds.add_parser("status")
+    cmds.add_parser("check", help="validate the job file without running jobs")
+    cmds.add_parser("tick", help="run due enabled jobs (live)")
+    cmds.add_parser("launchd-tick", help="tick from a LaunchAgent, logging beside the config")
+    cmds.add_parser("run", help="run one report or agent job now (live)").add_argument("job_id")
+    status = cmds.add_parser("status", help="show run history; a registered ID without --config shows its timer")
     status.add_argument("job_id", nargs="?")
     status.add_argument("--report", action="store_true")
-    launch = cmds.add_parser("launch-agent", allow_abbrev=False)
+    launch = cmds.add_parser("launch-agent", allow_abbrev=False, help="print a LaunchAgent plist")
     launch.add_argument("--label", default=DEFAULT_LABEL, help="LaunchAgent label (default: %(default)s)")
+    cmds.add_parser("list", help="list registered timers (read-only)").add_argument("--json", action="store_true")
+    cmds.add_parser("enable", help="enable a verified disabled registered timer").add_argument("id")
+    cmds.add_parser("disable", help="disable an idle registered timer").add_argument("id")
+    cmds.add_parser("script-check", help="validate a pinned local script without running it").add_argument(
+        "file", type=Path)
+    cmds.add_parser("script-tick", help="run a due pinned local script once").add_argument("file", type=Path)
     args = parser.parse_args(argv)
+    if args.action in local_script.ACTIONS:
+        if args.config is not None:
+            parser.error(f"{args.action} does not use --config")
+        return local_script.command(args)
+    if args.action == "status" and args.config is None and args.job_id is not None:
+        # Same parsed arguments as the ledger view: abbreviations and "--" cannot bypass this route.
+        handled = local_script.registered_status(args.job_id, args.report)
+        if handled is not None:
+            return handled
     try:
-        config = read_config(args.config)
+        config = read_config(args.config or Path("jobs.toml"))
         if args.action == "launchd-tick":
             check_workspace_locations(config)
             log = config.path.parent / "launchd.log"

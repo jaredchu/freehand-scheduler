@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "freehand-scheduler"
-version = "0.4.3"
+version = "0.5.0"
 description = "File-based local scheduling for Freehand over ACP"
 readme = "README.md"
 requires-python = ">=3.11"

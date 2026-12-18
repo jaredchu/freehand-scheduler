@@ -7,6 +7,7 @@ import re
 import shlex
 import shutil
 import sqlite3
+import stat
 import sys
 from pathlib import Path
 
@@ -103,6 +104,8 @@ def agent_prompt(guard: Path, task: str, docs: dict[str, str], previous: str | N
 
 def verify_reads(guard: Path, job: Job, docs: dict[str, str], calls: int) -> None:
     require(not (guard / "refused").exists(), "Agent attempted a disallowed document request")
+    # Aggregate only: Freehand 0.1.5 is expected to start one reader per tool call.
+    # Reader invocations do not receive the ACP call ID, so counts cannot prove pairing.
     receipts = guard / "receipts"
     require(calls > 0 and receipts.is_file() and receipts.read_bytes() == b"." * calls,
             "Agent tool count does not match completed document reads")
@@ -138,3 +141,52 @@ def verify_session(profile: Path, session_id: str, cwd: Path, job: Job) -> None:
         require(type(limit) is int and limit > MAX_OUTPUT, "Freehand tool output limit cannot carry evidence")
     require(not job.model or cfg.get("model") == job.model, "Freehand did not accept the requested model")
     require(not job.effort or cfg.get("reasoning_effort") == job.effort, "Freehand did not accept the requested effort")
+
+
+def worker_session(profile: Path, session_id: str, cwd: Path, job: Job) -> Path:
+    """Canonical session directory for the one opted-in coordinator, derived from the trusted
+    profile and the ACP-returned ID (never from ambient FREEHAND_SESSION). Replaces verify_session for worker jobs."""
+    require(re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session_id) is not None, "Invalid agent session ID")
+    require(profile.is_absolute() and profile == profile.resolve(strict=True),
+            "Worker handoff requires a canonical Freehand profile")
+    # Also called again immediately before the coordinator, after any earlier actions, so every
+    # check here uses a single no-follow, non-blocking read (FIFOs and links are refused).
+    profile_cfg = _owned_json(profile / "config.json", "Freehand profile config")
+    projects = profile_cfg.get("projects") if isinstance(profile_cfg, dict) else None
+    require(isinstance(projects, dict) and projects.get(str(cwd)) == "trusted",
+            f"{job.id}: {job.mode} mode requires an already trusted Freehand project root")
+    require(not profile_cfg.get("hooks") and not profile_cfg.get("mcp_servers"),
+            "Agent jobs require a profile without hooks or MCP servers")
+    path = profile
+    for part in ("sessions", session_id):
+        path = path / part
+        info = os.lstat(path)
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid(),
+                "Worker session path must be user-owned directories without links")
+    require(path.resolve(strict=True) == path, "Worker session path must be canonical")
+    cfg = _owned_json(path / "config.json", "Worker session config")
+    require(isinstance(cfg, dict) and cfg.get("project_instructions") is True and cfg.get("workdir") == str(cwd),
+            "Freehand did not load the trusted project configuration")
+    require(not cfg.get("hooks") and not cfg.get("mcp_servers"),
+            "Worker handoff sessions must not load hooks or MCP servers")
+    from .reader import MAX_OUTPUT
+    limit = cfg.get("tool_output_max_chars") or 40000
+    require(type(limit) is int and limit > MAX_OUTPUT, "Freehand tool output limit cannot carry evidence")
+    require(not job.model or cfg.get("model") == job.model, "Freehand did not accept the requested model")
+    require(not job.effort or cfg.get("reasoning_effort") == job.effort, "Freehand did not accept the requested effort")
+    return path
+
+
+def _owned_json(path: Path, label: str) -> object:
+    """One no-follow, non-blocking open of a user-owned single-link regular file (at most 1 MiB)."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.getuid(),
+                f"{label} must be a user-owned regular file without links")
+        data = stream.read(1024 * 1024 + 1)
+    require(len(data) <= 1024 * 1024, f"{label} exceeds 1 MiB")
+    try:
+        return json.loads(data.decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise ValueError(f"{label} contains invalid JSON") from None

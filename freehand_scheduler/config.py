@@ -29,6 +29,7 @@ class Action:
     skill: str
     spec: Evidence
     writer_recipe: str | None = None
+    scheduled_worker: bool = False
 
 
 @dataclass(frozen=True)
@@ -121,12 +122,17 @@ def parse_actions(value: object, job_id: str, skills: list[str], timeout: int) -
             require(skill == "agents-collab" and isinstance(recipe, str)
                     and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", recipe),
                     f"{job_id}: invalid agents-collab writer recipe")
+        worker = fields.pop("scheduled_worker", False)
+        require(type(worker) is bool, f"{job_id}: scheduled_worker must be true or false")
+        require(not worker or (skill == "agents-collab" and recipe is not None),
+                f"{job_id}: scheduled_worker requires an agents-collab action with writer_recipe")
         spec = parse_evidence(fields, job_id, limit=timeout)
         require(not any(a.spec.helper.casefold() == spec.helper.casefold() or a.spec.sha256 == spec.sha256
                         for a in actions), f"{job_id}: repeated workspace action")
-        actions.append(Action(skill, spec, recipe))
+        actions.append(Action(skill, spec, recipe, worker))
     require(sum(a.spec.timeout_seconds for a in actions) < timeout,
             f"{job_id}: reserve time for the workspace report")
+    require(sum(a.scheduled_worker for a in actions) <= 1, f"{job_id}: opt in at most one scheduled_worker action")
     return tuple(actions)
 
 

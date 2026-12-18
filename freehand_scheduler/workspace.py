@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 import unicodedata
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -55,9 +57,14 @@ def prepare(config: Config, job: Job, project: Path) -> tuple[bytes, ...]:
 
 
 def invoke(config: Config, job: Job, project: Path, sources: tuple[bytes, ...],
-           slot: str, deadline: float) -> dict[str, str]:
+           slot: str, deadline: float, *, session: Path | None = None,
+           verify: Callable[[], Path] | None = None) -> dict[str, str]:
     require(job.enabled and job.mode == 'workspace' and len(sources) == len(job.actions) > 0,
             'Invalid workspace invocation')
+    # The verified session and its recheck are supplied by run_job only for an opted-in job,
+    # never from the environment.
+    require((session is not None) == (verify is not None) == any(a.scheduled_worker for a in job.actions)
+            and (session is None or session.is_absolute()), 'Invalid workspace worker handoff')
     packets: list[bytes] = []
     text = ""
     for index, (action, source) in enumerate(zip(job.actions, sources, strict=True), 1):
@@ -66,8 +73,25 @@ def invoke(config: Config, job: Job, project: Path, sources: tuple[bytes, ...],
         if action.writer_recipe:
             context['SCHEDULED_WRITER_RECIPE'] = action.writer_recipe
             context['SCHEDULED_WRITER_EFFORT'] = 'high'
+        limit = deadline
+        if action.scheduled_worker:
+            # Earlier actions may have changed trust or retired the session. Recheck with the
+            # original profile, session ID, project and job immediately before the handoff.
+            try:
+                require(verify() == session, 'Worker session path changed')
+            except (ValueError, OSError, TypeError) as exc:
+                raise ValueError(f'Workspace action {index} handoff not revalidated ({exc}); '
+                                 'verify previous effects before continuing') from exc
         try:
-            raw = evidence.run_helper(config, action.spec, source, slot, deadline, context=context)
+            if action.scheduled_worker:
+                # Effective helper deadline, computed after revalidation: the earlier of the
+                # job deadline and this action's own timeout.
+                now = time.monotonic()
+                limit = min(deadline, now + action.spec.timeout_seconds)
+                require(math.isfinite(limit) and 0 < limit - now <= 3600, 'Workspace worker deadline unavailable')
+                context['FREEHAND_SESSION'] = str(session)
+                context['SCHEDULED_DEADLINE_MONOTONIC'] = repr(limit)
+            raw = evidence.run_helper(config, action.spec, source, slot, limit, context=context)
             packets.append(raw)
             # Validate the full prefix before allowing another action. This
             # also rechecks freshness and the exact final serialized size.
