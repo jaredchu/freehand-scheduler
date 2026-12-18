@@ -7,16 +7,13 @@ real integrations, prompts, credentials, run history and receipts private.
 
 ## Current state
 
-[v0.4.3](https://github.com/jaredchu/freehand-scheduler/releases/tag/v0.4.3)
-was published on December 16, 2026 at `76d7bba`. Both public downloads matched
-the reviewed wheel and source archive byte-for-byte, including the SHA-256
-checksums in the release notes. Publication does not install or activate jobs.
-`check` and execution share document input preparation.
-[LaunchAgent generation](../README.md#schedule-jobs) accepts an
-optional namespaced label without changing the default plist or TOML.
-Existing configs need no migration. Verify registration ownership separately.
+[v0.5.0](https://github.com/jaredchu/freehand-scheduler/releases/tag/v0.5.0)
+was published December 18, 2026 at `e6c8b4b`. Both public downloads matched
+the tested wheel and source archive byte for byte and passed the SHA-256
+checks in the release notes. Existing job files need no migration. Publication
+does not install an upgrade, register timers or activate jobs.
 
-Local release candidate `0.5.0` (unreleased) adds the manually enrolled
+The release adds the manually enrolled
 [timer registry](../README.md#timer-registry) (`list`, registered `status`,
 `enable`, `disable`) and [local scripts](../README.md#local-scripts)
 (`script-check`, `script-tick`). Existing commands, ledger and default plist
@@ -26,21 +23,8 @@ Unparseable launchd output is `unknown`, and outcomes are a fixed list.
 Scripts run from an inherited descriptor with stdin at `/dev/null`. The
 runner checks the claimed slot again after preparation, just before spawning.
 
-**0.5.0 candidate, not published.** The first repair passed 180 packaged
-checks (two skips: opt-in native rehearsal and case aliases on a case-sensitive
-volume). A disposable GUI LaunchAgent with Freehand 0.1.5 and a loopback
-provider read the snapshot, saved memory and skipped a duplicate slot. This
-was not a native timer or fresh-login check. Independent follow-up confirmed
-the first six repairs but identified two more cases, both reproduced locally.
-
-The [script launcher](../freehand_scheduler/local_script.py) now defers stop
-handling while obtaining the child handle, then terminates and reaps the
-child before the runner lock is released. Unresolvable home directories in
-registered scheduler configurations yield an `unknown` row without preventing
-other timers from displaying. Both [regressions](../tests/test_local_script.py)
-failed before the changes; all 41 local-script and registry tests passed after.
-Use the [release checks](#release-checks) on the exact candidate before any
-publication decision. No installation or schedule change is part of this work.
+For the [next release](#release-checks), repeat packaging and timer checks
+on that exact build. Fresh-login and native timer validation remain separate.
 
 ## Decisions and constraints
 
@@ -91,6 +75,38 @@ FREEHAND_TEST_FAKES=/path/to/FreeHand/tests/fakes.py python3 -B -m unittest disc
 ```
 
 ## Verification history
+
+**0.5.0 final checks (December 18):** All eight review findings were addressed
+and independent follow-up passed. The packaged suite passed 182 tests with
+two skips (opt-in native rehearsal and case aliases on a case-sensitive volume).
+All 17 wheel entries matched the rebuild from the source archive. The default
+plist matched 0.4.3 except for the package path. A temporary LaunchAgent in
+an existing login used Freehand 0.1.5 with a loopback provider to read a
+fictional document and save memory. The second poll skipped the claimed slot.
+Cleanup verified. No live worker dispatch or production writes were tested.
+
+**0.5.0 candidate checks.** The first repair passed 180 packaged
+checks (two skips: opt-in native rehearsal and case aliases on a case-sensitive
+volume). A disposable GUI LaunchAgent with Freehand 0.1.5 and a loopback
+provider read the snapshot, saved memory and skipped a duplicate slot. This
+was not a native timer or fresh-login check. Independent follow-up confirmed
+the first six repairs but identified two more cases, both reproduced locally.
+
+The [script launcher](../freehand_scheduler/local_script.py) now defers stop
+handling while obtaining the child handle, then terminates and reaps the
+child before the runner lock is released. Unresolvable home directories in
+registered scheduler configurations yield an `unknown` row without preventing
+other timers from displaying. Both [regressions](../tests/test_local_script.py)
+failed before the changes; all 41 local-script and registry tests passed after.
+
+[v0.4.3](https://github.com/jaredchu/freehand-scheduler/releases/tag/v0.4.3)
+was published on December 16, 2026 at `76d7bba`. Both public downloads matched
+the reviewed wheel and source archive byte-for-byte, including the SHA-256
+checksums in the release notes. Publication does not install or activate jobs.
+`check` and execution share document input preparation.
+[LaunchAgent generation](../README.md#schedule-jobs) accepts an
+optional namespaced label without changing the default plist or TOML.
+Existing configs need no migration. Verify registration ownership separately.
 
 - December 18, 2026: the first 0.5.0 candidate passed a two-poll GUI timer
   check with Freehand 0.1.5 and a simulated provider, then independent review
