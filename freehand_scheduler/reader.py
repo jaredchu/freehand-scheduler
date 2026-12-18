@@ -46,7 +46,9 @@ def main() -> int:
         except OverflowError:
             print("Result exceeds 24 KiB. Request a smaller lines range.", flush=True)
         else:
-            print(result, flush=True)
+            # Preserve exact UTF-8 part boundaries and the byte budget checked above.
+            sys.stdout.buffer.write(result.encode('utf-8'))
+            sys.stdout.buffer.flush()
             if result.strip() or EVIDENCE.fullmatch(name):
                 (root / f"read-{list(docs).index(name)}").touch()
         # One receipt per finished reader invocation, including recoverable size hints.

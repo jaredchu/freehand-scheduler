@@ -7,6 +7,11 @@ The Freehand web and desktop windows can be closed while jobs run.
 
 [Project context](docs/context.md)
 
+**0.5.0 changes:** [timer registry](#timer-registry), [pinned local scripts](#local-scripts),
+[opt-in worker handoff](#scheduled-worker-handoff) and exact UTF-8 reader
+output without an added newline. Existing job files need no migration. Upgrading
+alone does not enroll timers, activate scripts or authorize worker dispatch.
+
 Choose the least access your job needs:
 
 | Mode | Model tools | Host actions | Manual `run` |
@@ -163,13 +168,17 @@ the agent's command search path is intentionally restricted. As with reports,
   the start of a run. Do not include secrets.
 - The reader accepts `cat NAME`, `lines NAME FIRST LAST` (inclusive, starting
   at 1), and `search NAME 'literal text'`. Use `@skill/NAME` for a skill.
-  Responses over 24 KiB ask for a narrower range. A prompt might say:
+  Search skips whitespace-only lines; use `lines` to inspect them. The reader
+  returns the selected UTF-8 bytes without appending a newline. Responses
+  over 24 KiB ask for a narrower range. A prompt might say:
   *Read lines 1–40 of docs/notes.md and search docs/decisions.md for
   'cutoff'. Summarize changes and explicitly flag gaps.*
 - Success requires at least one nonblank project excerpt if project files
   are listed, and a nonblank read of each requested skill. This verifies
   access, not complete coverage, freshness or compliance with instructions.
-  Each tool start must also match a completed reader invocation. A refused
+  The count of tool starts must equal the count of completed reader invocations.
+  This assumes Freehand starts one reader per call; the reader has no ACP call
+  ID to verify individual pairings. A refused
   command, missing reader result, failed tool or permission request fails the job. With
   `write_files`, only the existing proposal and validation process can apply
   changes. Its file and size limits are unchanged.
@@ -390,6 +399,42 @@ adapter that handles the record, subscription, isolation, dispatch and result
 verification. Browser actions likewise require an independently approved
 fixed adapter; never pass arbitrary URLs or commands from model output.
 
+### Scheduled worker handoff
+
+*New in 0.5.0.* An approved coordinator adapter that supervises
+its own workers can opt in with `scheduled_worker = true` on **one**
+`agents-collab` action that also names `writer_recipe` (strict boolean,
+default `false`; anything else fails `check`). Only for an enabled scheduled
+tick, and only for that action, the helper environment adds:
+
+- `FREEHAND_SESSION`: the canonical absolute directory of this run's ACP
+  session, derived from the trusted profile and the ID returned by
+  `session/new`, never from an inherited `FREEHAND_SESSION`.
+- `SCHEDULED_DEADLINE_MONOTONIC`: the earlier of the job deadline and this
+  action's `timeout_seconds`, as finite Python monotonic seconds (positive,
+  at most 3600 s remaining), computed after the final check below. Earlier
+  actions use up the shared job budget. Use it as in [native run context](#native-run-context).
+
+After `session/new` the scheduler rejects any session ID already recorded for
+another run in this ledger. Then, before the first action **and again
+immediately before the coordinator** (after any earlier actions), it rechecks
+with the original profile, session ID, project and job: project trust and no
+profile hooks or MCP servers; a session config naming the trusted project, the
+requested model and effort, and no hooks or MCP servers. Each config is read
+once without following links or blocking; linked, non-regular or missing
+session paths are refused. Any failure stops the job before the coordinator
+runs; effects of earlier actions remain. Other actions,
+the Freehand process and the model never receive these values; the adapter
+must not echo them into its packet. `run` and direct manual or disabled
+invocation are refused.
+
+This is a handoff to one trusted adapter, not permission to dispatch or
+spend. The coordinator needs its own independent runner policy (approval,
+isolation, subscription, worker deadlines, result verification). Keep the
+original record; a failed or interrupted slot is not retried automatically.
+Session checks are point-in-time, not attestation, and only this ledger is
+consulted for reuse.
+
 Each action must independently return a fresh, healthy, provider-safe packet.
 No previous output, model text, prompt or tool argument is passed as an action
 parameter. The report receives the combined JSON (up to 128 KiB) via the
@@ -491,6 +536,146 @@ existing attempts before proceeding. Planning a collaboration does not authorize
 or supervise workers. The host still owns isolation, approval, enforcement of
 worker deadlines, independent review and verification of effects.
 
+## Timer registry
+
+*New in 0.5.0.* Manage existing one-job LaunchAgents in place:
+
+```sh
+freehand-scheduler list [--json]
+freehand-scheduler status ID     # registry view when ID is registered and no --config is given
+freehand-scheduler disable ID
+freehand-scheduler enable ID
+```
+
+The registry is a private TOML file that you maintain by hand at
+`~/.config/freehand-scheduler/registry.toml` (file and directory owned by you,
+mode `0600`/`0700`, no links). Nothing is discovered or scanned, and the CLI
+cannot add entries or commands. Enroll a timer only after checking that its
+installed plist matches the intended schedule. Times, weekdays, zones,
+catch-up minutes and digests are trusted operator inputs.
+
+```toml
+[[timers]]                      # existing one-job ACP config
+id = "daily-notes"              # must equal the config's job ID
+kind = "scheduler"
+label_suffix = "user"           # optional: existing label io.freehand-scheduler.user (default: id)
+timezone = "Etc/UTC"
+weekdays = ["mon", "tue", "wed", "thu", "fri"]
+at = "17:30"
+catch_up_minutes = 30
+plist_sha256 = "REPLACE_WITH_64_HEX_DIGITS"
+config = "/absolute/path/to/jobs.toml"
+config_sha256 = "REPLACE_WITH_64_HEX_DIGITS"
+
+[[timers]]                      # pre-approved opaque local timer (daily, RunAtLoad)
+id = "fictional-timer"
+kind = "local-timer"
+timezone = "Etc/UTC"
+weekdays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+at = "06:00"
+catch_up_minutes = 30
+plist_sha256 = "REPLACE_WITH_64_HEX_DIGITS"
+report_directory = "/absolute/approved/report/directory"
+```
+
+Other kinds: `script` (same fields as `scheduler`, including optional
+`label_suffix`, for a [local script](#local-scripts) plist whose arguments end
+`script-tick /abs/script.toml`) and `draft` (only `id`, `kind`, `timezone`,
+`weekdays`, `at`; never installed or activatable).
+
+- Every installed entry must be a GUI LaunchAgent at
+  `~/Library/LaunchAgents/LABEL.plist`, where `LABEL` is
+  `io.freehand-scheduler.` plus `label_suffix` (job ID syntax) or else the
+  `id`. Existing plists are never renamed; enroll their current label. The
+  `id` names the entry in commands and must equal the job ID in its config and
+  ledger. Duplicate IDs or resulting labels are rejected. The plist must be a
+  single-link regular file owned by you whose SHA-256 matches `plist_sha256`,
+  with the same `Label` and `StartInterval` 60. `scheduler` configs must hold
+  exactly that one job with `enabled = true` and the registered time, weekdays,
+  zone and catch-up; the plist arguments must end `--config /abs/jobs.toml
+  launchd-tick`. `script` entries also check the script's ownership,
+  availability and pin (read, never run). Disabling never rewrites the TOML.
+  `local-timer` plists are opaque and never changed.
+- States are `active`, `disabled`, `drift` (identity, digest, schedule or
+  launchd mismatch) and `unknown` (unavailable or unparseable). Output shows
+  the ID, mode, schedule, next nominal slot and the last slot's outcome only.
+  Outcomes are a fixed list: ledger `succeeded`, `failed`, `interrupted` or
+  `running` (read-only SQLite; any other stored value shows `unknown`);
+  `published`/`held` for a local timer; `pending` (catch-up window still
+  open), `not-recorded`, `none` or `unknown`. A process exit is not an outcome.
+  No paths, commands, reports or errors are printed.
+- Local timer outcomes use only `lstat` metadata of `YYYY-MM-DD.md` and
+  `.YYYY-MM-DD.claim` in the report directory; neither is opened. `published`
+  needs a nonempty report and a claim, both single-link regular files owned by
+  you with no group/other permissions. A lone such claim is `held`. Anything
+  else (report without claim, links, wider modes) is `unknown`. This does not
+  verify report contents.
+- `status ID` (with no `--config`) shows the registry row when the registry
+  exists and lists `ID`; otherwise it is the existing ledger view. Options are
+  parsed once, so abbreviations such as `--rep` and `--` behave identically.
+  `--report` for a registered ID is refused; pass `--config` for the ledger view.
+- Launchd state is read from `launchctl print` and `print-disabled`. The
+  latter must contain exactly one complete `disabled services = { … }` block,
+  standalone or inside `gui/UID = { … }`; empty, malformed, unterminated or
+  oversized (over 1 MiB) output is `unknown` and blocks toggles.
+- `disable` requires an idle service with the exact plist. If it is loaded,
+  it must also be outside the window from 2 minutes before a slot to 2 minutes
+  after catch-up ends; it runs `launchctl disable`, rechecks the idle state and
+  window, then `bootout`. A verified **unloaded** service only receives the
+  disable override, which is allowed inside the window.
+- `enable` accepts only a verified disabled entry outside that window and runs
+  `launchctl enable`, then rechecks the pins and window immediately before
+  `bootstrap` (which can start a `RunAtLoad` timer). Both commands verify the
+  result. Exit status 1 means refused with no change; 3 means a partial or
+  unconfirmed change, which is reported and never guessed. No `kickstart`, run
+  or tick is issued.
+- **Recovery after a partial enable** (override cleared, service not loaded,
+  state `drift`): run `disable ID`, which restores the override on the
+  unloaded service, then `enable ID` later outside the window.
+- This assumes a single user and operator. It does not defend against
+  concurrent manual edits, other launchctl use or an externally started run
+  between checks, and it is not an atomic transaction.
+
+## Local scripts
+
+`script-check FILE` validates a pinned Bash script without running it.
+`script-tick FILE` runs it once for a due slot. Neither uses a model, Freehand
+profile or the `--config` job file. Install and activate the LaunchAgent
+yourself (`StartInterval` 60, arguments ending `script-tick /abs/script.toml`),
+then enroll it as `kind = "script"`.
+
+```toml
+id = "fictional-cleanup"
+enabled = false
+allow_script = false            # set true only after reviewing the script
+script = "/absolute/path/to/cleanup.sh"
+arguments = ["--dry-run"]       # literal strings; never evaluated
+sha256 = "REPLACE_WITH_64_HEX_DIGITS"
+timezone = "Etc/UTC"
+weekdays = ["mon", "wed"]
+at = "03:15"
+grace_minutes = 10              # 1–60
+timeout_seconds = 600           # up to 21600
+```
+
+- The config (mode `0600`), script and their directories must be owned by
+  you, unlinked regular files and not group/other writable. `enabled = true`
+  requires `allow_script = true`. A tick does nothing unless enabled and due.
+- The tick claims the slot in a private SQLite ledger at
+  `.local-script-state/ID/` beside the config before verifying or running.
+  A slot is attempted at most once, even after failure or interruption, and a
+  lock prevents overlaps. There is no manual run or override. The grace window
+  is rechecked immediately before launch; a late slot is recorded as failed.
+- The verified bytes are copied to an anonymous `0600` file in that state
+  directory and run as `/bin/bash /dev/fd/N` followed by the literal
+  arguments; the source file is not reopened. Standard input is `/dev/null`,
+  so programs the script runs see end-of-file and cannot consume the script.
+  `$0` is `/dev/fd/N`; do not read or close that descriptor. The environment
+  has only `HOME`, a system `PATH`, `TZ`, `LANG`, `SCHEDULED_JOB` and
+  `SCHEDULED_SLOT`. Output is discarded. On timeout or stop the process group
+  is terminated; remaining group members are killed after exit. The script is
+  trusted code running as you; it must not start detached children.
+
 ## Execution boundary
 
 Use only trusted scheduler files, profile, executable and working directory.
@@ -498,8 +683,10 @@ The Freehand process itself runs as your user; this integration is not an OS
 sandbox. The version-specific guard intercepts Freehand 0.1.5's Bash launcher.
 Report jobs cancel tool attempts. For agents, only the document reader handles
 model commands: tokens select entries in a snapshot, never executable code or
-live paths. All modes refuse lifecycle hooks and ACP permission requests.
-Agent, workspace, native and write-enabled jobs also refuse configured MCP servers.
+live paths. All modes reject lifecycle hooks in the Freehand profile and refuse
+ACP permission requests. Agent, workspace, native and write-enabled jobs also
+reject MCP servers in the profile. Only native jobs and opted-in worker handoffs
+additionally check the created session configuration for hooks and MCP servers.
 
 Review the active provider and project instructions before use. Freehand may
 include trusted instructions and skill descriptions in context. Requested

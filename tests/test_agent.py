@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,6 +16,7 @@ from unittest.mock import patch
 
 from freehand_scheduler.__main__ import check_files, execute
 from freehand_scheduler.config import read_config
+from freehand_scheduler import reader
 from freehand_scheduler.reader import read_command
 
 
@@ -73,6 +75,9 @@ for line in sys.stdin:
             send(id=rid, result={'stopReason':'end_turn'})
             continue
         command = 'lines notes.md 1 1' if mode == 'missing receipt' else mode
+        if mode == 'all parts':
+            names = list(data['sources'])
+            command = 'cat ' + names[0]
         read = subprocess.run(['bash','-lc',command], text=True, capture_output=True)
         update('tool_call_update', toolCallId='1', status='in_progress')
         update('tool_call_update', toolCallId='1', status='completed')
@@ -81,6 +86,15 @@ for line in sys.stdin:
             update('tool_call', toolCallId='2', kind='execute', status='in_progress')
             update('tool_call_update', toolCallId='2', status='completed')
         report = read.stdout.strip() or 'unexpected result'
+        if mode == 'all parts':
+            packet = read.stdout
+            for i, name in enumerate(names[1:], 2):
+                update('tool_call', toolCallId=str(i), kind='execute', status='in_progress')
+                packet += subprocess.run(['bash', '-lc', 'cat ' + name], text=True,
+                                         capture_output=True, check=True).stdout
+                update('tool_call_update', toolCallId=str(i), status='completed')
+            assert packet.split('\n', 1)[1] == 'test' * 18000
+            report = 'Read all parts'
         text(json.dumps({'summary':report, 'files':{'out.md':report}}) if write else report)
         send(id=rid, result={'stopReason':'end_turn'})
 '''
@@ -230,6 +244,26 @@ timeout_seconds = 6
         with self.assertRaises(ValueError):
             read_command('lines big 0 2', docs)
 
+    def test_reader_stdout_byte_limit_and_coverage(self):
+        script = self.root / 'reader.py'
+        script.write_bytes(Path(reader.__file__).read_bytes())
+        for unit in ('a', '界'):
+            exact = unit * (24 * 1024 // len(unit.encode()))
+            for extra in ('', 'x'):
+                with self.subTest(unit=unit, extra=extra):
+                    marker = self.root / 'read-0'
+                    marker.unlink(missing_ok=True)
+                    (self.root / 'documents.json').write_text(json.dumps({'notes.md': exact + extra}))
+                    output = subprocess.check_output([sys.executable, '-I', '-S', '-B', str(script),
+                                                      '-lc', 'cat notes.md'])
+                    if extra:
+                        self.assertIn(b'exceeds 24 KiB', output)
+                    else:
+                        self.assertEqual(len(output), 24576)
+                        self.assertEqual(output, exact.encode())
+                    self.assertEqual(marker.exists(), not extra)
+        self.assertEqual((self.root / 'receipts').read_bytes(), b'....')
+
     def evidence_job(self, program, *, include_notes=False):
         helper = self.root / 'sample.py'
         helper.write_text(program)
@@ -307,6 +341,14 @@ print(json.dumps({'healthy':True, 'observed_at':datetime.now(timezone.utc).isofo
         self.assertFalse((self.cwd / 'out.md').exists())
         with self.assertRaises(ValueError):
             read_command('lines @evidence 1 1', {'@evidence': 'two\nlines'})
+
+    def test_complete_large_evidence_updates_output(self):
+        cfg = self.evidence_job(self.FRESH.replace("'fresh synthetic data'", "'test' * 18000"))
+        self.prompt.write_text('all parts')
+        self.assertEqual(execute(cfg, 'example'), 0)
+        self.assertEqual(list(self.seen()['sources']), ['@evidence/1', '@evidence/2', '@evidence/3'])
+        self.assertEqual(self.results()[0][:2], ('succeeded', 3))
+        self.assertEqual((self.cwd / 'out.md').read_text().strip(), 'Read all parts')
 
     def test_partial_large_evidence_not_accepted(self):
         cfg = self.evidence_job(self.FRESH.replace("'fresh synthetic data'", "'test' * 18000"))

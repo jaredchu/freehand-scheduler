@@ -7,12 +7,40 @@ real integrations, prompts, credentials, run history and receipts private.
 
 ## Current state
 
-The 0.4.3 source candidate builds on 0.4.2; a version in source does not
-imply [publication](https://github.com/jaredchu/freehand-scheduler/releases),
-installation or activation. `check` and execution now share document input
-preparation. [LaunchAgent generation](../README.md#schedule-jobs) accepts an
+[v0.4.3](https://github.com/jaredchu/freehand-scheduler/releases/tag/v0.4.3)
+was published on December 16, 2026 at `76d7bba`. Both public downloads matched
+the reviewed wheel and source archive byte-for-byte, including the SHA-256
+checksums in the release notes. Publication does not install or activate jobs.
+`check` and execution share document input preparation.
+[LaunchAgent generation](../README.md#schedule-jobs) accepts an
 optional namespaced label without changing the default plist or TOML.
 Existing configs need no migration. Verify registration ownership separately.
+
+Local release candidate `0.5.0` (unreleased) adds the manually enrolled
+[timer registry](../README.md#timer-registry) (`list`, registered `status`,
+`enable`, `disable`) and [local scripts](../README.md#local-scripts)
+(`script-check`, `script-tick`). Existing commands, ledger and default plist
+are unchanged; the CLI parses all commands once and `--help` lists them.
+Registry entries keep existing plist labels via optional `label_suffix`.
+Unparseable launchd output is `unknown`, and outcomes are a fixed list.
+Scripts run from an inherited descriptor with stdin at `/dev/null`. The
+runner checks the claimed slot again after preparation, just before spawning.
+
+**0.5.0 candidate, not published.** The first repair passed 180 packaged
+checks (two skips: opt-in native rehearsal and case aliases on a case-sensitive
+volume). A disposable GUI LaunchAgent with Freehand 0.1.5 and a loopback
+provider read the snapshot, saved memory and skipped a duplicate slot. This
+was not a native timer or fresh-login check. Independent follow-up confirmed
+the first six repairs but identified two more cases, both reproduced locally.
+
+The [script launcher](../freehand_scheduler/local_script.py) now defers stop
+handling while obtaining the child handle, then terminates and reaps the
+child before the runner lock is released. Unresolvable home directories in
+registered scheduler configurations yield an `unknown` row without preventing
+other timers from displaying. Both [regressions](../tests/test_local_script.py)
+failed before the changes; all 41 local-script and registry tests passed after.
+Use the [release checks](#release-checks) on the exact candidate before any
+publication decision. No installation or schedule change is part of this work.
 
 ## Decisions and constraints
 
@@ -24,15 +52,22 @@ Existing configs need no migration. Verify registration ownership separately.
   expose a snapshot reader, never a model-selected command. Pinned helpers
   and ordered adapters are user-level programs. Keep authorization distinct
   from skill selection. Do not move private workflow logic into the scheduler.
+  The 0.5.0 [worker handoff](../README.md#scheduled-worker-handoff) gives
+  one opted-in `agents-collab` action (with `writer_recipe`) the verified
+  session directory and bounded deadline on enabled scheduled ticks only.
+  Trust and session config are rechecked immediately before the coordinator,
+  after any earlier actions, and the deadline is computed afterwards. It
+  is not a dispatch grant; the coordinator keeps its own runner policy.
 - [Native jobs](../README.md#native-jobs) require a trusted canonical project,
   pinned prompt, explicit model and effort. Since 0.4.1 a disabled draft can
   explicitly withhold command permission. Running requires both permission
   and activation. [0.4.2 run metadata](../README.md#native-run-context) is not
   a grant, sandbox, evidence of effects or worker supervisor. Native and
   workspace jobs are scheduled-only. `run` is live for disabled report/agent jobs.
-- All modes reject lifecycle hooks and ACP permission requests. Agent,
-  workspace, native and write-enabled jobs reject configured MCP servers.
-  Reverify the command guard and reader on any Freehand version change.
+- All modes reject profile hooks and ACP permission requests. Agent,
+  workspace, native and write-enabled jobs reject profile MCP servers.
+  Native jobs and opted-in worker handoffs also check session hooks and
+  MCP servers. Reverify the guard and reader on any Freehand version change.
 - [Bounded updates](../README.md#write-enabled-jobs) and [journal maintenance](../README.md#review-journal-maintenance)
   are separate opt-ins. Preserve recovery markers and conflicting versions;
   reconcile interruptions manually. A matching cursor and complete review
@@ -57,6 +92,33 @@ FREEHAND_TEST_FAKES=/path/to/FreeHand/tests/fakes.py python3 -B -m unittest disc
 
 ## Verification history
 
+- December 18, 2026: the first 0.5.0 candidate passed a two-poll GUI timer
+  check with Freehand 0.1.5 and a simulated provider, then independent review
+  identified issues outside that scenario. The [workspace regressions](../tests/test_workspace.py)
+  now check the bounded worker configuration read at session creation, not only
+  after an earlier action. The [timer tests](../tests/test_local_script.py)
+  cover malformed override output, the byte limit, weekly daylight-saving gaps
+  and an interrupted timeout during process cleanup. These checks reproduced
+  failures on the initial snapshot and passed after repair. Use a fresh build
+  and registration for final verification.
+
+- December 18, 2026: independent packet review of the local 0.5.0.dev0
+  [reader](../freehand_scheduler/reader.py) found that `print` added one byte
+  after the 24 KiB check and between evidence parts. Exact UTF-8 output now
+  passes ASCII and multibyte boundary checks. The [agent tests](../tests/test_agent.py)
+  reconstructed all three parts and verified the update; partial reads still
+  failed. The follow-up passed with all 19 offline agent tests. Receipt counts
+  assume one reader launch per tool start, not independent per-ID verification.
+  Wheel tests: 176 passed, two skipped (opt-in real CLI and case aliases on a
+  case-sensitive volume). The source archive included the sample and its
+  disabled configuration passed `check`. Recheck the release candidate under
+  `launchd`; neither the packaged tests nor review exercised live delivery.
+
+- December 18, 2026: 0.5.0.dev0 passed local package checks (154 tests passed,
+  two skipped), including a separate simulated clock advance during preparation.
+  A disposable GUI LaunchAgent passed idle polling, disable and resume on macOS.
+  This did not exercise a production script or fresh login.
+
 - December 15, 2026: 0.1.0 sample, generated command, duplicate suppression
   and command refusal tested. The default profile ran after login. The custom
   profile ran in an existing GUI session with a simulated provider; fresh-login
@@ -70,6 +132,11 @@ FREEHAND_TEST_FAKES=/path/to/FreeHand/tests/fakes.py python3 -B -m unittest disc
 - December 16: native rehearsal verified model and High effort on the wire,
   skill use, file contents, duplicate suppression and a fresh next-day session.
   No live worker authorization, publication or native LaunchAgent was tested.
+- December 16: 0.4.3 (`76d7bba`) passed the document-agent timer check in an
+  existing GUI session with Freehand 0.1.5 and a loopback provider. The first
+  poll verified one snapshot read and saved memory. The second skipped the
+  claimed slot. The temporary registration and profile were removed. This
+  did not test fresh login or native jobs under launchd.
 
 ## Source map
 
@@ -81,4 +148,5 @@ FREEHAND_TEST_FAKES=/path/to/FreeHand/tests/fakes.py python3 -B -m unittest disc
 - [ACP transport and process cleanup](../freehand_scheduler/acp.py)
 - [Write proposal validation and file updates](../freehand_scheduler/updates.py)
 - [Review journal maintenance](../freehand_scheduler/maintenance.py) and [tests](../tests/test_maintenance.py)
+- [Local scripts and timer registry](../freehand_scheduler/local_script.py) and [tests](../tests/test_local_script.py)
 - [Execution, history and LaunchAgents](../freehand_scheduler/__main__.py), [scheduler tests](../tests/test_scheduler.py) and [native tests](../tests/test_native.py)
