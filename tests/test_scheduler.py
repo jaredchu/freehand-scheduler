@@ -260,6 +260,22 @@ enabled = true
         with contextlib.closing(sqlite3.connect(cfg.state_directory / "runs.sqlite3")) as db:
             return db.execute("SELECT trigger,status,tool_calls,session_id,report FROM runs ORDER BY started_at").fetchall()
 
+    def test_command_guard_accepts_only_verified_versions_before_acp(self):
+        cfg = read_config(self.config)
+        for i, version in enumerate(("freehand 0.1.5", "freehand 0.1.6", "freehand 0.1.60",
+                                     "freehand 0.1.7", "freehand 0.1.6-dev", "other 0.1.6", "")):
+            with self.subTest(version=version), mock.patch.dict("os.environ", {"FREEHAND_HOME": str(self.profile)}):
+                self.fake.write_text(f"#!{sys.executable}\n" + FAKE_AGENT.replace('"freehand 0.1.5"', repr(version)))
+                now = self.monday + timedelta(weeks=i)
+                if version in ("freehand 0.1.5", "freehand 0.1.6"):
+                    self.assertEqual(execute(cfg, now=now), 0)
+                    self.assertEqual(self.results(cfg)[-1][1], "succeeded")
+                else:
+                    with mock.patch("freehand_scheduler.__main__.ACP") as acp:
+                        self.assertEqual(execute(cfg, now=now), 1)
+                        acp.assert_not_called()
+                    self.assertEqual(self.results(cfg)[-1][1:4], ("failed", 0, None))
+
     def test_report_and_duplicate_tick(self):
         prompt = self.root / "prompt.md"
         prompt.rename(self.root / "shared-prompt.md")

@@ -7,6 +7,10 @@ The Freehand web and desktop windows can be closed while jobs run.
 
 [Project context](docs/context.md)
 
+**0.5.1 changes:** Freehand jobs now accept Freehand 0.1.6 as well as 0.1.5.
+[Local scripts](#local-scripts) can request up to 12 hours instead of 6.
+Existing timeout settings still apply. No job migration is required.
+
 **0.5.0 changes:** [timer registry](#timer-registry), [pinned local scripts](#local-scripts),
 [opt-in worker handoff](#scheduled-worker-handoff) and exact UTF-8 reader
 output without an added newline. Existing job files need no migration. Upgrading
@@ -26,7 +30,7 @@ programs nor native commands run in an OS sandbox. See [execution boundary](#exe
 
 ## Try the sample
 
-You need Python 3.11+, Freehand 0.1.5 on your PATH, and a working Freehand
+You need Python 3.11+, Freehand 0.1.5 or 0.1.6 on your PATH, and a working Freehand
 sign-in. Run this from a checkout or an unpacked source distribution.
 
 ```sh
@@ -150,7 +154,7 @@ timeout_seconds = 300
 enabled = false
 ```
 
-Use an existing Freehand 0.1.5 profile and a project root you have already
+Use an existing supported Freehand profile and a project root you have already
 trusted in Freehand. Importing a project does not grant trust. `check` reads
 the local inputs and checks the trust record without calling the provider.
 Each run also checks the new session's project settings and requested model
@@ -655,8 +659,12 @@ timezone = "Etc/UTC"
 weekdays = ["mon", "wed"]
 at = "03:15"
 grace_minutes = 10              # 1–60
-timeout_seconds = 600           # up to 21600
+timeout_seconds = 600
 ```
+
+For local scripts, `timeout_seconds` accepts 1 to 43,200 seconds (12 hours)
+in Scheduler 0.5.1. Scheduler 0.5.0 accepts 1 to 21,600 seconds (6 hours).
+This does not change model job timeouts.
 
 - The config (mode `0600`), script and their directories must be owned by
   you, unlinked regular files and not group/other writable. `enabled = true`
@@ -680,7 +688,11 @@ timeout_seconds = 600           # up to 21600
 
 Use only trusted scheduler files, profile, executable and working directory.
 The Freehand process itself runs as your user; this integration is not an OS
-sandbox. The version-specific guard intercepts Freehand 0.1.5's Bash launcher.
+sandbox. Scheduler 0.5.1 accepts only `freehand 0.1.5` and `freehand 0.1.6`.
+Scheduler 0.5.0 requires Freehand 0.1.5.
+`check` does not execute the configured CLI, even for `--version`. Verify
+its version separately after upgrades. Each run checks it before starting
+ACP. Restricted modes intercept the Bash launcher through `PATH`.
 Report jobs cancel tool attempts. For agents, only the document reader handles
 model commands: tokens select entries in a snapshot, never executable code or
 live paths. All modes reject lifecycle hooks in the Freehand profile and refuse
@@ -695,8 +707,8 @@ retained in local session history. Keep private prompts, documents, credentials,
 state directories and reports outside shared source control. A forced stop can
 leave temporary snapshots in the state directory.
 
-[Freehand ACP documentation](https://github.com/microsoft/FreeHand/blob/v0.1.5/docs/acp.md) ·
-[Freehand security model](https://github.com/microsoft/FreeHand/blob/v0.1.5/docs/security.md)
+[Freehand 0.1.5 ACP documentation](https://github.com/microsoft/FreeHand/blob/v0.1.5/docs/acp.md) ·
+[Freehand 0.1.5 security model](https://github.com/microsoft/FreeHand/blob/v0.1.5/docs/security.md)
 
 ## Tests
 

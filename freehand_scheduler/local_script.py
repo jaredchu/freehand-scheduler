@@ -29,7 +29,7 @@ BASH = "/bin/bash"
 SAFE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 MAX_CONFIG = 64 * 1024
 MAX_SCRIPT = 1024 * 1024
-MAX_TIMEOUT = 6 * 3600
+MAX_TIMEOUT = 12 * 3600
 FIELDS = {"id", "enabled", "allow_script", "script", "arguments", "sha256",
           "timezone", "weekdays", "at", "grace_minutes", "timeout_seconds"}
 # Same columns as the scheduler ledger in __main__.TABLE.

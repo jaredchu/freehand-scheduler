@@ -253,7 +253,8 @@ class NativeTests(unittest.TestCase):
         cli = shutil.which('freehand')
         self.assertIsNotNone(cli)
         env = {'HOME': str(self.root), 'FREEHAND_HOME': str(self.profile), 'PATH': os.environ['PATH']}
-        self.assertEqual(subprocess.check_output([cli, '--version'], env=env, text=True).strip(), 'freehand 0.1.5')
+        self.assertIn(subprocess.check_output([cli, '--version'], env=env, text=True).strip(),
+                      ('freehand 0.1.5', 'freehand 0.1.6'))
         self.command.write_text('#!/bin/sh\nexport UNIT_LOCAL_KEY=offline-fixture\nexec ' + shlex.quote(cli) + ' "$@"\n')
         (self.project/'AGENTS.md').write_text('UNIT_PROJECT_RULE')
         (self.profile/'AGENTS.md').write_text('UNIT_USER_RULE')
