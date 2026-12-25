@@ -7,7 +7,11 @@ real integrations, prompts, credentials, run history and receipts private.
 
 ## Current state
 
-**Unreleased, December 21:** The [command guard](../README.md#execution-boundary)
+**0.5.1 candidate, December 25:** No change to existing jobs, timer
+registrations or retry policy is needed. The published release remains
+0.5.0 until the [release checks](#release-checks) and publication are complete.
+
+**Freehand compatibility, December 21:** The [command guard](../README.md#execution-boundary)
 accepts Freehand 0.1.6 alongside 0.1.5. A 0.1.6 document-agent rehearsal
 passed configuration validation but failed at the old exact version check,
 before ACP. Keep `check` non-executing. Recheck the Bash launcher and
@@ -21,7 +25,7 @@ summary memory and a duplicate poll. An unlisted command and a report tool
 attempt both failed without creating the requested file. These were synthetic
 runs, not verification of a live timer or provider delivery.
 
-**Unreleased, December 19:** [Local scripts](../README.md#local-scripts) accept
+**Script timeout, December 19:** [Local scripts](../README.md#local-scripts) accept
 an explicit timeout of 1–43,200 seconds (12 hours). Existing limits in job
 files still apply. This does not change model job timeouts or retry policy.
 
