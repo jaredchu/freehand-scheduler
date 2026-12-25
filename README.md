@@ -26,7 +26,7 @@ programs nor native commands run in an OS sandbox. See [execution boundary](#exe
 
 ## Try the sample
 
-You need Python 3.11+, Freehand 0.1.5 on your PATH, and a working Freehand
+You need Python 3.11+, Freehand 0.1.5 or 0.1.6 on your PATH, and a working Freehand
 sign-in. Run this from a checkout or an unpacked source distribution.
 
 ```sh
@@ -150,7 +150,7 @@ timeout_seconds = 300
 enabled = false
 ```
 
-Use an existing Freehand 0.1.5 profile and a project root you have already
+Use an existing supported Freehand profile and a project root you have already
 trusted in Freehand. Importing a project does not grant trust. `check` reads
 the local inputs and checks the trust record without calling the provider.
 Each run also checks the new session's project settings and requested model
@@ -655,8 +655,12 @@ timezone = "Etc/UTC"
 weekdays = ["mon", "wed"]
 at = "03:15"
 grace_minutes = 10              # 1–60
-timeout_seconds = 600           # up to 21600
+timeout_seconds = 600
 ```
+
+For local scripts, `timeout_seconds` accepts 1 to 43,200 seconds (12 hours)
+in this checkout. Published Scheduler 0.5.0 accepts 1 to 21,600 seconds (6 hours).
+This does not change model job timeouts.
 
 - The config (mode `0600`), script and their directories must be owned by
   you, unlinked regular files and not group/other writable. `enabled = true`
@@ -680,7 +684,11 @@ timeout_seconds = 600           # up to 21600
 
 Use only trusted scheduler files, profile, executable and working directory.
 The Freehand process itself runs as your user; this integration is not an OS
-sandbox. The version-specific guard intercepts Freehand 0.1.5's Bash launcher.
+sandbox. The guard accepts only `freehand 0.1.5` and `freehand 0.1.6` in this
+checkout. The published Scheduler 0.5.0 still requires Freehand 0.1.5.
+`check` does not execute the configured CLI, even for `--version`. Verify
+its version separately after upgrades. Each run checks it before starting
+ACP. Restricted modes intercept the Bash launcher through `PATH`.
 Report jobs cancel tool attempts. For agents, only the document reader handles
 model commands: tokens select entries in a snapshot, never executable code or
 live paths. All modes reject lifecycle hooks in the Freehand profile and refuse

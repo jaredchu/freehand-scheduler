@@ -24,7 +24,7 @@ FAKE = r'''
 import json, os, subprocess, sys
 from pathlib import Path
 if sys.argv[1:] == ['--version']:
-    print('freehand 0.1.5')
+    print('freehand 0.1.6')
     sys.exit()
 assert sys.argv[1:] == ['--model', 'fixture', '--effort', 'high', 'acp']
 profile = Path(os.environ['FREEHAND_HOME'])
