@@ -25,7 +25,7 @@ from .acp import ACP, ACPError
 from .config import JOB_ID, Config, Job, due_slot, read_config, require
 from .updates import UpdateFailure, open_workspace
 
-VERSION = "freehand 0.1.5"
+SUPPORTED_VERSIONS = ("freehand 0.1.5", "freehand 0.1.6")
 LABEL_PREFIX = "io.freehand-scheduler."
 DEFAULT_LABEL = LABEL_PREFIX + "user"
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
@@ -231,7 +231,8 @@ def run_job(config: Config, db: sqlite3.Connection, job: Job, slot: str, trigger
                 bash.chmod(0o700)
             version = subprocess.run([config.freehand, "--version"], env=env, cwd=working_directory,
                                      capture_output=True, text=True, check=True, timeout=10)
-            require(version.stdout.strip() == VERSION, f"Command guard requires {VERSION}")
+            require(version.stdout.strip() in SUPPORTED_VERSIONS,
+                    f"Command guard requires {' or '.join(SUPPORTED_VERSIONS)}")
             with (config.state_directory / "acp.stderr.log").open("ab") as diagnostics:
                 if native:
                     # Share the same monotonic clock budget with local tools. These

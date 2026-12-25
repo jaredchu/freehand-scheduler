@@ -104,7 +104,7 @@ def agent_prompt(guard: Path, task: str, docs: dict[str, str], previous: str | N
 
 def verify_reads(guard: Path, job: Job, docs: dict[str, str], calls: int) -> None:
     require(not (guard / "refused").exists(), "Agent attempted a disallowed document request")
-    # Aggregate only: Freehand 0.1.5 is expected to start one reader per tool call.
+    # Aggregate only: each supported Freehand version is expected to start one reader per tool call.
     # Reader invocations do not receive the ACP call ID, so counts cannot prove pairing.
     receipts = guard / "receipts"
     require(calls > 0 and receipts.is_file() and receipts.read_bytes() == b"." * calls,
