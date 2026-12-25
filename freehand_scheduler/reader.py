@@ -1,4 +1,4 @@
-"""Isolated document reader for Freehand 0.1.5's bash -lc interface. No shell evaluation."""
+"""Isolated document reader for Freehand's bash -lc interface. No shell evaluation."""
 from __future__ import annotations
 
 import json

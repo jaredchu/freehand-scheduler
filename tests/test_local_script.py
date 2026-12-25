@@ -537,6 +537,15 @@ class LocalScriptCase(unittest.TestCase):
         with self.assertRaises(ValueError):
             ls.read_config(self.config)
 
+    def test_local_script_timeout_bounds(self):
+        for seconds in (1, 21600, 21601, 43200):
+            with self.subTest(seconds=seconds):
+                self.assertEqual(ls.read_config(self.make_config(timeout=seconds)).timeout_seconds, seconds)
+        for invalid in (0, 43201, "true", "1.5"):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "timeout_seconds"):
+                ls.read_config(self.make_config(timeout=invalid))
+        self.assertFalse(self.out.exists())
+
     def test_timeout_stops_process_group(self):
         write(self.script, "sleep 30\n", 0o700)
         self.config = self.make_config(timeout=1)
