@@ -7,6 +7,10 @@ The Freehand web and desktop windows can be closed while jobs run.
 
 [Project context](docs/context.md)
 
+**0.5.1 changes:** Freehand jobs now accept Freehand 0.1.6 as well as 0.1.5.
+[Local scripts](#local-scripts) can request up to 12 hours instead of 6.
+Existing timeout settings still apply. No job migration is required.
+
 **0.5.0 changes:** [timer registry](#timer-registry), [pinned local scripts](#local-scripts),
 [opt-in worker handoff](#scheduled-worker-handoff) and exact UTF-8 reader
 output without an added newline. Existing job files need no migration. Upgrading
@@ -659,7 +663,7 @@ timeout_seconds = 600
 ```
 
 For local scripts, `timeout_seconds` accepts 1 to 43,200 seconds (12 hours)
-in this checkout. Published Scheduler 0.5.0 accepts 1 to 21,600 seconds (6 hours).
+in Scheduler 0.5.1. Scheduler 0.5.0 accepts 1 to 21,600 seconds (6 hours).
 This does not change model job timeouts.
 
 - The config (mode `0600`), script and their directories must be owned by
@@ -684,8 +688,8 @@ This does not change model job timeouts.
 
 Use only trusted scheduler files, profile, executable and working directory.
 The Freehand process itself runs as your user; this integration is not an OS
-sandbox. The guard accepts only `freehand 0.1.5` and `freehand 0.1.6` in this
-checkout. The published Scheduler 0.5.0 still requires Freehand 0.1.5.
+sandbox. Scheduler 0.5.1 accepts only `freehand 0.1.5` and `freehand 0.1.6`.
+Scheduler 0.5.0 requires Freehand 0.1.5.
 `check` does not execute the configured CLI, even for `--version`. Verify
 its version separately after upgrades. Each run checks it before starting
 ACP. Restricted modes intercept the Bash launcher through `PATH`.
@@ -703,8 +707,8 @@ retained in local session history. Keep private prompts, documents, credentials,
 state directories and reports outside shared source control. A forced stop can
 leave temporary snapshots in the state directory.
 
-[Freehand ACP documentation](https://github.com/microsoft/FreeHand/blob/v0.1.5/docs/acp.md) ·
-[Freehand security model](https://github.com/microsoft/FreeHand/blob/v0.1.5/docs/security.md)
+[Freehand 0.1.5 ACP documentation](https://github.com/microsoft/FreeHand/blob/v0.1.5/docs/acp.md) ·
+[Freehand 0.1.5 security model](https://github.com/microsoft/FreeHand/blob/v0.1.5/docs/security.md)
 
 ## Tests
 
