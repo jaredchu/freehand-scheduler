@@ -7,9 +7,11 @@ real integrations, prompts, credentials, run history and receipts private.
 
 ## Current state
 
-**0.5.1 candidate, December 25:** No change to existing jobs, timer
-registrations or retry policy is needed. The published release remains
-0.5.0 until the [release checks](#release-checks) and publication are complete.
+[v0.5.1](https://github.com/jaredchu/freehand-scheduler/releases/tag/v0.5.1)
+was published December 25, 2026 at `a36e1c4`. Both public downloads matched
+the tested distributions and the SHA-256 values in the release notes. No
+job-file migration is needed. Publishing does not install the package,
+change timers or authorize any job.
 
 **Freehand compatibility, December 21:** The [command guard](../README.md#execution-boundary)
 accepts Freehand 0.1.6 alongside 0.1.5. A 0.1.6 document-agent rehearsal
@@ -97,6 +99,15 @@ FREEHAND_TEST_FAKES=/path/to/FreeHand/tests/fakes.py python3 -B -m unittest disc
 ```
 
 ## Verification history
+
+**0.5.1 checks (December 25):** 185 packaged tests passed, including the
+Freehand 0.1.6 offline native rehearsal; one case-alias test skipped on a
+case-sensitive volume. All 17 wheel entries matched the source rebuild.
+The generated default plist matched 0.5.0 except for the installation paths.
+In an existing macOS login a temporary LaunchAgent ran the document reader
+with Freehand 0.1.6 and a loopback provider, then skipped the duplicate slot.
+The saved summary, single ledger row and cleanup were verified. This did not
+test a fresh login, a native timer or live provider delivery.
 
 **0.5.0 final checks (December 18):** All eight review findings were addressed
 and independent follow-up passed. The packaged suite passed 182 tests with
