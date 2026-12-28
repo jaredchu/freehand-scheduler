@@ -7,6 +7,10 @@ The Freehand web and desktop windows can be closed while jobs run.
 
 [Project context](docs/context.md)
 
+**0.5.2 changes:** Freehand jobs now accept Freehand 0.2.0 as well as 0.1.5
+and 0.1.6. No job-file migration is required. Check job-specific launchers
+separately: `check` validates configuration without running Freehand.
+
 **0.5.1 changes:** Freehand jobs now accept Freehand 0.1.6 as well as 0.1.5.
 [Local scripts](#local-scripts) can request up to 12 hours instead of 6.
 Existing timeout settings still apply. No job migration is required.
@@ -30,8 +34,9 @@ programs nor native commands run in an OS sandbox. See [execution boundary](#exe
 
 ## Try the sample
 
-You need Python 3.11+, Freehand 0.1.5 or 0.1.6 on your PATH, and a working Freehand
-sign-in. Run this from a checkout or an unpacked source distribution.
+You need Python 3.11+, a [supported Freehand version](#execution-boundary)
+on your PATH and a working Freehand sign-in. Run this from a checkout or an
+unpacked source distribution.
 
 ```sh
 python3 -m freehand_scheduler --config examples/jobs.example.toml check
@@ -688,8 +693,9 @@ This does not change model job timeouts.
 
 Use only trusted scheduler files, profile, executable and working directory.
 The Freehand process itself runs as your user; this integration is not an OS
-sandbox. Scheduler 0.5.1 accepts only `freehand 0.1.5` and `freehand 0.1.6`.
-Scheduler 0.5.0 requires Freehand 0.1.5.
+sandbox. Scheduler 0.5.2 accepts exactly `freehand 0.1.5`, `freehand 0.1.6` and
+`freehand 0.2.0`. Scheduler 0.5.1 accepts only 0.1.5 and 0.1.6; Scheduler 0.5.0
+requires 0.1.5.
 `check` does not execute the configured CLI, even for `--version`. Verify
 its version separately after upgrades. Each run checks it before starting
 ACP. Restricted modes intercept the Bash launcher through `PATH`.
@@ -717,5 +723,8 @@ Run the offline regression tests from a checkout.
 ```sh
 python3 -m unittest discover -s tests -v
 ```
+
+To exercise the actual CLI against a loopback provider, see the
+[opt-in reader and native rehearsals](docs/context.md#release-checks).
 
 [MIT license](LICENSE)

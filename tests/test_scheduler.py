@@ -262,12 +262,14 @@ enabled = true
 
     def test_command_guard_accepts_only_verified_versions_before_acp(self):
         cfg = read_config(self.config)
-        for i, version in enumerate(("freehand 0.1.5", "freehand 0.1.6", "freehand 0.1.60",
-                                     "freehand 0.1.7", "freehand 0.1.6-dev", "other 0.1.6", "")):
+        supported = ("freehand 0.1.5", "freehand 0.1.6", "freehand 0.2.0")
+        rejected = ("freehand 0.1.60", "freehand 0.1.7", "freehand 0.1.6-dev", "other 0.1.6",
+                    "freehand 0.2.00", "freehand 0.2.0-dev", "freehand 0.2.1", "other 0.2.0", "")
+        for i, version in enumerate(supported + rejected):
             with self.subTest(version=version), mock.patch.dict("os.environ", {"FREEHAND_HOME": str(self.profile)}):
                 self.fake.write_text(f"#!{sys.executable}\n" + FAKE_AGENT.replace('"freehand 0.1.5"', repr(version)))
                 now = self.monday + timedelta(weeks=i)
-                if version in ("freehand 0.1.5", "freehand 0.1.6"):
+                if version in supported:
                     self.assertEqual(execute(cfg, now=now), 0)
                     self.assertEqual(self.results(cfg)[-1][1], "succeeded")
                 else:

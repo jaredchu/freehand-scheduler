@@ -25,7 +25,7 @@ from .acp import ACP, ACPError
 from .config import JOB_ID, Config, Job, due_slot, read_config, require
 from .updates import UpdateFailure, open_workspace
 
-SUPPORTED_VERSIONS = ("freehand 0.1.5", "freehand 0.1.6")
+SUPPORTED_VERSIONS = ("freehand 0.1.5", "freehand 0.1.6", "freehand 0.2.0")
 LABEL_PREFIX = "io.freehand-scheduler."
 DEFAULT_LABEL = LABEL_PREFIX + "user"
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")

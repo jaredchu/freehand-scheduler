@@ -5,6 +5,9 @@ import contextlib
 import hashlib
 import json
 import os
+import runpy
+import shlex
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -150,6 +153,53 @@ timeout_seconds = 6
 
     def seen(self):
         return json.loads((self.profile / 'seen.json').read_text())
+
+    @unittest.skipUnless(os.environ.get('FREEHAND_TEST_FAKES'), 'opt in with the trusted Freehand tests/fakes.py')
+    def test_real_freehand_reader_offline(self):
+        fixture = runpy.run_path(os.environ['FREEHAND_TEST_FAKES'])
+        call, say = fixture['call'], fixture['say']
+        cli = shutil.which('freehand')
+        self.assertIsNotNone(cli)
+        wrapper = self.root / 'fixture'
+        wrapper.write_text('#!/bin/sh\nexport UNIT_LOCAL_KEY=offline-fixture\nexec ' + shlex.quote(cli) + ' "$@"\n')
+        self.path.write_text(self.source.replace('timeout_seconds = 6', 'timeout_seconds = 20'))
+        cfg = read_config(self.path)
+        snapshot = 'x' * (reader.MAX_OUTPUT - 8) + 'END_MARK'
+        self.notes.write_text(snapshot)
+
+        def command(i, text):
+            return [call('bash', i, command=text, description='Read synthetic input', timeout_s=5)]
+
+        def after_snapshot(request):
+            self.notes.write_text('NEW_CONTENT')
+            return command(1, 'cat notes.md')
+
+        provider = fixture['FakeResponses']([
+            after_snapshot, [say('SAVED_SUMMARY')],
+            command(2, 'cat notes.md'), [say('NEXT_SUMMARY')],
+            command(3, 'cat notes.md'), command(4, 'echo denied > unexpected'), [say('NOT_ACCEPTABLE')],
+        ])
+        self.addCleanup(provider.close)
+        self.assertTrue(provider.url.startswith('http://127.0.0.1:'))
+        self.settings.write_text(json.dumps(dict(
+            projects={str(self.cwd): 'trusted'}, provider='openai-responses', api_base=provider.url,
+            api_key_env='UNIT_LOCAL_KEY', session_titles='off', proactive_suggestions=False,
+            update_check=False, model_catalog_url=None)))
+        check_files(cfg)
+        self.assertFalse(provider.requests)
+        for day in (0, 0, 1):
+            self.assertEqual(execute(cfg, now=self.now + timedelta(days=day)), 0)
+        self.assertEqual(len(provider.requests), 4)
+        self.assertNotIn('END_MARK', json.dumps(provider.requests[0]))
+        self.assertIn(snapshot, json.dumps(provider.requests[1]))
+        self.assertNotIn('NEW_CONTENT', json.dumps(provider.requests[1]))
+        self.assertIn('NEW_CONTENT', json.dumps(provider.requests[3]))
+        self.assertIn('SAVED_SUMMARY', json.dumps(provider.requests[2]))
+        self.assertEqual(self.results(), [('succeeded', 1, 'SAVED_SUMMARY'), ('succeeded', 1, 'NEXT_SUMMARY')])
+        self.assertEqual(execute(cfg, now=self.now + timedelta(days=2)), 1)
+        self.assertGreaterEqual(len(provider.requests), 6)
+        self.assertEqual(self.results()[-1][0], 'failed')
+        self.assertFalse((self.cwd / 'unexpected').exists())
 
     def test_strict_opt_in(self):
         for key, bad in [('mode', '"report"'), ('mode', '"shell"'), ('memory', '1'),

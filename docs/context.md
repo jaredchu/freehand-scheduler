@@ -1,11 +1,17 @@
 # Freehand Scheduler context
 
-Standalone macOS companion for Freehand 0.1.5 and 0.1.6. Python 3.11+, no runtime
-package dependencies. [README](../README.md) owns configuration, operator
+Standalone macOS companion for Freehand. Python 3.11+, no runtime package
+dependencies. [README](../README.md) owns configuration, operator
 procedures, limits and examples. Use synthetic data in this repository; keep
 real integrations, prompts, credentials, run history and receipts private.
 
 ## Current state
+
+**0.5.2 · December 28:** The [command guard](../README.md#execution-boundary)
+adds Freehand 0.2.0 alongside 0.1.5 and 0.1.6. Scheduler 0.5.1 rejects
+Freehand 0.2.0 before ACP even when `check` succeeds. Check the CLI version
+and any job-specific launchers separately. No job-file migration is needed.
+See [release checks](#release-checks) for the packaged verification procedure.
 
 [v0.5.1](https://github.com/jaredchu/freehand-scheduler/releases/tag/v0.5.1)
 was published December 25, 2026 at `a36e1c4`. Both public downloads matched
@@ -90,15 +96,35 @@ and compare the default generated plist. Before publishing, review the reader
 boundary independently and repeat real-binary agent checks under launchd.
 Do not reuse an existing registration. A synthetic CLI test is not a timer test.
 
-For the opt-in native rehearsal, review the executable fixture in a trusted
-matching Freehand checkout first. This uses actual user-level shell commands
-with a temporary fictional project, real Freehand on PATH and a loopback provider.
+For the opt-in reader and native rehearsals, review the executable fixture
+from the matching trusted Freehand tag first. Use an isolated home with no
+credentials, the real Freehand CLI on PATH and a loopback provider. These tests
+use temporary fictional projects; the native test runs user-level commands.
 
 ```sh
-FREEHAND_TEST_FAKES=/path/to/FreeHand/tests/fakes.py python3 -B -m unittest discover -s tests -p test_native.py -v
+FREEHAND_TEST_FAKES=/path/to/FreeHand/tests/fakes.py python3 -B -m unittest discover -s tests -k test_real_freehand -v
 ```
 
 ## Verification history
+
+**Packaged 0.5.2.dev0 rehearsal (December 28, `e02686e`):** All 17 wheel
+entries matched the rebuild from the source distribution. The installed test
+wheel passed 186 tests with one filesystem-specific skip. In an existing macOS
+login, a disposable LaunchAgent ran Freehand 0.2.0 against a loopback provider.
+Two automatic polls produced one scheduled row, one reader call and one saved
+summary. The second poll made no additional provider request. Cleanup verified.
+This did not test fresh login, native jobs under launchd or live delivery.
+Repeat on the exact release build before publishing.
+
+**Freehand 0.2.0 rehearsal (December 28):** The new reader test reproduced
+0.5.1's version refusal before the change. With the source guard updated,
+186 tests passed and one case-alias check skipped on a case-sensitive volume.
+The [reader rehearsal](../tests/test_agent.py) returned a full 24 KiB snapshot
+after the input changed, read the new content on the next day, carried the
+summary forward, skipped a duplicate tick and refused a shell command. The
+[native rehearsal](../tests/test_native.py) passed. A separate synthetic report
+refused a tool call without writing its target. These are local CLI checks,
+not launchd, provider access or production delivery tests.
 
 **0.5.1 checks (December 25):** 185 packaged tests passed, including the
 Freehand 0.1.6 offline native rehearsal; one case-alias test skipped on a
