@@ -107,6 +107,15 @@ FREEHAND_TEST_FAKES=/path/to/FreeHand/tests/fakes.py python3 -B -m unittest disc
 
 ## Verification history
 
+**Packaged 0.5.2.dev0 rehearsal (December 28, `e02686e`):** All 17 wheel
+entries matched the rebuild from the source distribution. The installed test
+wheel passed 186 tests with one filesystem-specific skip. In an existing macOS
+login, a disposable LaunchAgent ran Freehand 0.2.0 against a loopback provider.
+Two automatic polls produced one scheduled row, one reader call and one saved
+summary. The second poll made no additional provider request. Cleanup verified.
+This did not test fresh login, native jobs under launchd or live delivery.
+Repeat on the exact release build before publishing.
+
 **Freehand 0.2.0 rehearsal (December 28):** The new reader test reproduced
 0.5.1's version refusal before the change. With the source guard updated,
 186 tests passed and one case-alias check skipped on a case-sensitive volume.
