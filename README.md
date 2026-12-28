@@ -7,8 +7,9 @@ The Freehand web and desktop windows can be closed while jobs run.
 
 [Project context](docs/context.md)
 
-**Unreleased:** The source checkout also accepts Freehand 0.2.0. The published
-0.5.1 package does not. Check any job-specific launchers separately.
+**0.5.2 changes:** Freehand jobs now accept Freehand 0.2.0 as well as 0.1.5
+and 0.1.6. No job-file migration is required. Check job-specific launchers
+separately: `check` validates configuration without running Freehand.
 
 **0.5.1 changes:** Freehand jobs now accept Freehand 0.1.6 as well as 0.1.5.
 [Local scripts](#local-scripts) can request up to 12 hours instead of 6.
@@ -692,7 +693,7 @@ This does not change model job timeouts.
 
 Use only trusted scheduler files, profile, executable and working directory.
 The Freehand process itself runs as your user; this integration is not an OS
-sandbox. This checkout accepts exactly `freehand 0.1.5`, `freehand 0.1.6` and
+sandbox. Scheduler 0.5.2 accepts exactly `freehand 0.1.5`, `freehand 0.1.6` and
 `freehand 0.2.0`. Scheduler 0.5.1 accepts only 0.1.5 and 0.1.6; Scheduler 0.5.0
 requires 0.1.5.
 `check` does not execute the configured CLI, even for `--version`. Verify
