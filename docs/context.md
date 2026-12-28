@@ -7,7 +7,9 @@ real integrations, prompts, credentials, run history and receipts private.
 
 ## Current state
 
-**0.5.2 · December 28:** The [command guard](../README.md#execution-boundary)
+[v0.5.2](https://github.com/jaredchu/freehand-scheduler/releases/tag/v0.5.2)
+was published December 28, 2026 after [PR #2](https://github.com/jaredchu/freehand-scheduler/pull/2)
+merged at `ac1b814`. The [command guard](../README.md#execution-boundary)
 adds Freehand 0.2.0 alongside 0.1.5 and 0.1.6. Scheduler 0.5.1 rejects
 Freehand 0.2.0 before ACP even when `check` succeeds. Check the CLI version
 and any job-specific launchers separately. No job-file migration is needed.
@@ -107,6 +109,18 @@ FREEHAND_TEST_FAKES=/path/to/FreeHand/tests/fakes.py python3 -B -m unittest disc
 
 ## Verification history
 
+**0.5.2 release (December 28):** Independent reader review passed. The local
+macOS check ran on the fetched PR head; the merge tree matched the tested
+source. Both the PR and packaged suites passed 186 tests with one case-alias
+skip. The real Freehand 0.2.0 reader fixture exposed only the Bash interface
+across six simulated provider requests. All 17 wheel entries matched the
+source rebuild. The default plist matched 0.5.1 except for environment paths.
+A disposable LaunchAgent in an existing login ran one document read, saved
+memory and skipped a duplicate slot over two automatic polls. Cleanup verified.
+Both anonymous downloads matched the published SHA-256 values and tested
+files byte for byte. The downloaded wheel validated the disabled sample.
+This did not test fresh login, native jobs under launchd or live delivery.
+
 **Packaged 0.5.2.dev0 rehearsal (December 28, `e02686e`):** All 17 wheel
 entries matched the rebuild from the source distribution. The installed test
 wheel passed 186 tests with one filesystem-specific skip. In an existing macOS
@@ -114,7 +128,7 @@ login, a disposable LaunchAgent ran Freehand 0.2.0 against a loopback provider.
 Two automatic polls produced one scheduled row, one reader call and one saved
 summary. The second poll made no additional provider request. Cleanup verified.
 This did not test fresh login, native jobs under launchd or live delivery.
-Repeat on the exact release build before publishing.
+The release check above repeated this rehearsal on the final build.
 
 **Freehand 0.2.0 rehearsal (December 28):** The new reader test reproduced
 0.5.1's version refusal before the change. With the source guard updated,
