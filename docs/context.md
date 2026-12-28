@@ -7,11 +7,11 @@ real integrations, prompts, credentials, run history and receipts private.
 
 ## Current state
 
-**Unreleased · December 28:** The [command guard](../README.md#execution-boundary)
-adds Freehand 0.2.0 alongside 0.1.5 and 0.1.6 in source (0.5.2.dev0). The
-published 0.5.1 guard rejects 0.2.0 before ACP even when `check` succeeds.
-Keep existing clients in place until a compatible Scheduler and any separate
-job launchers have passed their own checks. No live timers were changed.
+**0.5.2 · December 28:** The [command guard](../README.md#execution-boundary)
+adds Freehand 0.2.0 alongside 0.1.5 and 0.1.6. Scheduler 0.5.1 rejects
+Freehand 0.2.0 before ACP even when `check` succeeds. Check the CLI version
+and any job-specific launchers separately. No job-file migration is needed.
+See [release checks](#release-checks) for the packaged verification procedure.
 
 [v0.5.1](https://github.com/jaredchu/freehand-scheduler/releases/tag/v0.5.1)
 was published December 25, 2026 at `a36e1c4`. Both public downloads matched
