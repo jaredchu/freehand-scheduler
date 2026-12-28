@@ -19,7 +19,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from freehand_scheduler.__main__ import check_files, execute, main, read_config
+from freehand_scheduler.__main__ import SUPPORTED_VERSIONS, check_files, execute, main, read_config
 
 
 CLI = r'''
@@ -254,7 +254,7 @@ class NativeTests(unittest.TestCase):
         self.assertIsNotNone(cli)
         env = {'HOME': str(self.root), 'FREEHAND_HOME': str(self.profile), 'PATH': os.environ['PATH']}
         self.assertIn(subprocess.check_output([cli, '--version'], env=env, text=True).strip(),
-                      ('freehand 0.1.5', 'freehand 0.1.6'))
+                      SUPPORTED_VERSIONS)
         self.command.write_text('#!/bin/sh\nexport UNIT_LOCAL_KEY=offline-fixture\nexec ' + shlex.quote(cli) + ' "$@"\n')
         (self.project/'AGENTS.md').write_text('UNIT_PROJECT_RULE')
         (self.profile/'AGENTS.md').write_text('UNIT_USER_RULE')
@@ -278,7 +278,7 @@ class NativeTests(unittest.TestCase):
         self.assertTrue(provider.url.startswith('http://127.0.0.1:'))
         self.settings.write_text(json.dumps(dict(self.trust, provider='openai-responses', api_base=provider.url,
                                                   api_key_env='UNIT_LOCAL_KEY', session_titles='off',
-                                                  proactive_suggestions=False)))
+                                                  proactive_suggestions=False, update_check=False, model_catalog_url=None)))
         cfg = self.config(timeout_seconds=20)
         check_files(cfg)
         self.assertFalse(provider.requests)
